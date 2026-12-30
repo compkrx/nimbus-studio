@@ -661,3 +661,4 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
 .lang-list { display: flex; flex-direction: column; overflow: auto; max-height: 50vh; }
 .find-hit.lang { grid-template-columns: 1fr auto; padding-left: 8px; }
 .find-hit.lang.on { background: var(--accent-soft); }
+.title-project { cursor: pointer; }

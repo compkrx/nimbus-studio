@@ -1,5 +1,6 @@
 import { h, icon, clear, debounce } from '../dom';
-import { monaco } from '../monaco';
+import { monaco, setAmbientModules } from '../monaco';
+import { bareImports, declaredModules } from '../packages';
 import { ws } from '../workspace';
 import * as commands from '../commands';
 import { settings, updateSettings, onSettings } from '../settings';
@@ -12,10 +13,10 @@ import { languageOf, isImagePath, formatBytesSafe } from '../fs';
 import { build } from '../runner';
 import { downloadZip, pickFolder, pickZip } from '../projects';
 import { createShareLink, MAX_LINK } from '../share';
-import { createExplorer, newFile, newFolder, rename, remove, reload } from './explorer';
+import { createExplorer, newFile, newFolder, rename, remove, reload, uploadFiles } from './explorer';
 import { createBottomPanel, createProperties, consoleWrite, consoleClear, markerCounts, log, type PanelTab } from './panels';
 import { openPalette } from './palette';
-import { confirm, toast, contextMenu, showPanel } from './dialog';
+import { confirm, toast, contextMenu, showPanel, prompt } from './dialog';
 import { logo, openGitHubDialog, type OpenFn } from './start';
 
 interface Layout { right: boolean; props: boolean; panel: boolean; preview: boolean; rightW: number; propsH: number; panelH: number; previewW: number }
@@ -592,6 +593,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     ...Array.from({ length: 9 }, (_, i) => ({ id: `view.tab${i + 1}`, title: `Go to Tab ${i + 1}`, key: `Alt+${i + 1}`, run: () => { const t = i === 8 ? ws.tabs.at(-1) : ws.tabs[i]; if (t) ws.openFile(t); } })),
     { id: 'edit.language', category: 'Edit', title: 'Change Language Mode…', icon: 'symbol-keyword', enabled: () => !!editor.getModel(), run: pickLanguage },
     { id: 'file.closeAll', category: 'File', title: 'Close All Tabs', icon: 'close-all', run: () => closeMany([...ws.tabs]) },
+    { id: 'file.upload', category: 'File', title: 'Upload Files…', icon: 'cloud-upload', run: () => uploadFiles() },
+    { id: 'file.renameProject', category: 'Project', title: 'Rename Project…', icon: 'edit', run: renameCurrentProject },
     { id: 'file.closeProject', category: 'File', title: 'Close Project', icon: 'home', run: () => closeProject(false) },
     { id: 'edit.undo', category: 'Edit', title: 'Undo', icon: 'discard', label: 'Ctrl+Z', enabled: hasFile, run: editorAction('undo') },
     { id: 'edit.redo', category: 'Edit', title: 'Redo', icon: 'redo', label: 'Ctrl+Y', enabled: hasFile, run: editorAction('redo') },
@@ -659,6 +662,20 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     requestAnimationFrame(() => input.focus());
   }
 
+  async function renameCurrentProject() {
+    const p = ws.project;
+    if (!p) return;
+    const v = await prompt('Rename project', { value: p.name, ok: 'Rename', validate: (x) => (x ? null : 'A name is required.') });
+    if (!v || v === p.name) return;
+    p.name = v;
+    await saveProject(p);
+    titleProjectName.textContent = v;
+    searchLabel.textContent = v;
+    explorer.draw();
+    properties.draw();
+    document.title = `${ws.active ? basename(ws.active) + ' — ' : ''}${v} — Nimbus Studio`;
+  }
+
   async function saveActive() {
     const path = ws.active;
     if (!path) return;
@@ -723,7 +740,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.cloneGitHub', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.reopenClosed', 'file.closeAll', 'file.closeProject']],
     ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
     ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.split', 'view.zen', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
-    ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],
+    ['Project', ['file.newFile', 'file.newFolder', 'file.upload', '-', 'file.renameProject', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],
     ['Debug', ['build.run', 'build.runExternal', 'build.stop', '-', 'build.clearConsole']],
     ['Tools', ['view.palette', 'tools.settings']],
     ['Window', ['tools.resetLayout', 'file.closeAll']],
@@ -786,13 +803,15 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     }
   }
 
-  const search = h('button', { class: 'title-search', onclick: () => openPalette('') }, icon('search'), h('span', {}, ws.project?.name ?? 'Search'), h('kbd', {}, commands.isMac ? '⌘P' : 'Ctrl+P'));
+  const searchLabel = h('span', {}, ws.project?.name ?? 'Search');
+  const titleProjectName = h('span', {}, ws.project?.name ?? '');
+  const search = h('button', { class: 'title-search', onclick: () => openPalette('') }, icon('search'), searchLabel, h('kbd', {}, commands.isMac ? '⌘P' : 'Ctrl+P'));
   const titlebar = h('header', { class: 'titlebar' },
     h('div', { class: 'title-logo', title: 'Nimbus Studio', onclick: () => commands.run('file.closeProject') }, logo()),
     h('button', { class: 'icon-btn mobile-only', title: 'All commands', onclick: () => openPalette('>') }, icon('menu')),
     menubar,
     h('button', { class: 'icon-btn mobile-only', title: 'Files', onclick: () => setLayout({ right: !layout.right, props: false }) }, icon('files')), search, h('span', { class: 'spacer' }),
-    h('span', { class: 'title-project' }, icon(ws.project?.source === 'disk' ? 'root-folder' : 'project'), ws.project?.name ?? ''));
+    h('span', { class: 'title-project', title: 'Rename project', onclick: renameCurrentProject }, icon(ws.project?.source === 'disk' ? 'root-folder' : 'project'), titleProjectName));
 
   root.append(h('div', { class: 'shell' }, titlebar, toolbar, workbench, status));
   applyLayout();
@@ -885,7 +904,18 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const offSettings = onSettings(applySettings);
   applySettings();
 
+  const refreshPackages = debounce(() => {
+    if (!ws.project) return;
+    const files: Record<string, string> = {};
+    for (const f of ws.files) files[f] = ws.model(f)?.getValue() ?? ws.project.files[f];
+    const declared = declaredModules(files);
+    setAmbientModules(bareImports(files).filter((m) => !declared.has(m)));
+  }, 600);
+  refreshPackages();
+
   const offs = [
+    ws.on('tree', refreshPackages),
+    ws.on('dirty', refreshPackages),
     ws.on('tabs', () => { drawTabs(); updateToolbar(); }),
     ws.on('active', () => { syncEditor(); drawTabs(); updateToolbar(); if (mobileQuery.matches && layout.right) setLayout({ right: false }); }),
     ws.on('dirty', debounce(() => { drawTabs(); }, 50)),

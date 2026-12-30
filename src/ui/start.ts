@@ -1,7 +1,7 @@
 import { h, icon, clear, timeAgo } from '../dom';
-import { listProjects, loadProject, removeProject, type Project, type ProjectMeta } from '../fs';
+import { listProjects, loadProject, removeProject, renameProject, duplicateProject, type Project, type ProjectMeta } from '../fs';
 import { TEMPLATES, fromTemplate, pickFolder, pickZip, scratchProject, cloneGitHub, parseGitHub } from '../projects';
-import { confirm, toast, showPanel } from './dialog';
+import { confirm, toast, showPanel, prompt } from './dialog';
 import { ensurePermission, readDirectory } from '../fs';
 
 export type OpenFn = (project: Project, openFiles?: string[]) => void;
@@ -33,6 +33,16 @@ export function renderStart(root: HTMLElement, onOpen: OpenFn) {
           h('div', { class: 'recent-text' },
             h('div', { class: 'recent-name' }, m.name),
             h('div', { class: 'recent-meta' }, `${m.source === 'disk' ? 'Local folder' : 'Stored in browser'} · ${timeAgo(m.updatedAt)}`)),
+          h('button', { class: 'icon-btn', title: 'Rename', onclick: async (e: Event) => {
+            e.stopPropagation();
+            const v = await prompt('Rename project', { value: m.name, ok: 'Rename', validate: (x) => (x ? null : 'A name is required.') });
+            if (v) { await renameProject(m.id, v); metas = await listProjects(); draw(); }
+          } }, icon('edit')),
+          h('button', { class: 'icon-btn', title: 'Duplicate (makes a browser copy)', onclick: async (e: Event) => {
+            e.stopPropagation();
+            const c = await duplicateProject(m.id);
+            if (c) { toast(`Created "${c.name}".`, 'ok'); metas = await listProjects(); draw(); }
+          } }, icon('files')),
           h('button', { class: 'icon-btn', title: 'Remove from list', onclick: async (e: Event) => {
             e.stopPropagation();
             const msg = m.source === 'disk'

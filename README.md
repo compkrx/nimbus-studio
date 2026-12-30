@@ -13,6 +13,7 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Run (F5)** | Builds the project and runs it in a live preview. TypeScript is compiled on the fly, and ES modules and extensionless imports resolve, because a Service Worker serves the project like a real web server |
 | **Local history** | Every save keeps a snapshot (40 per file). Compare any version in a side-by-side diff and restore it, with undo. **Compare with Saved** shows your unsaved changes |
 | **Emmet** | `ul>li.item*3` + Tab in HTML; CSS abbreviations too |
+| **npm packages, no install** | `import confetti from 'canvas-confetti'` just works: bare imports are mapped to esm.sh automatically, and the editor stops reporting missing modules |
 | **Live reload** | The running preview rebuilds whenever you save. Turn on auto save for instant feedback |
 | **Share links** | Copy a link that contains the whole project, compressed into the URL hash. Nothing is uploaded, and recipients get their own copy. Code from a link asks for permission before it first runs |
 | **Markdown preview** | Live, sandboxed rendering of `.md` files (`Ctrl+Alt+V`) |
@@ -20,12 +21,12 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Terminal** | A shell over your project: `ls`, `cd`, `tree`, `cat`, `grep`, `find`, `mkdir`, `mv`, `cp`, `rm`, `echo > file`, `run`, `python file.py`, tab completion and history |
 | **Console** | Captures `console.*`, uncaught errors and rejected promises from the running app. Includes a REPL that evaluates code inside the app |
 | **Error List** | Live diagnostics across files (renaming an export updates errors in the files that import it), filterable by severity or file. Click a row to jump to the error |
-| **Projects** | Ten templates (Python Script, Web App, TypeScript Web App, React App (TSX), Vue App, Tailwind Landing Page, Three.js 3D Scene, Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent |
+| **Projects** | Ten templates (Python Script, Web App, TypeScript Web App, React App (TSX), Vue App, Tailwind Landing Page, Three.js 3D Scene, Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent, where you can rename or duplicate them |
 | **Local folders** | Open a folder from disk and edit it in place (File System Access API, Chromium browsers) |
 | **Clone from GitHub** | Paste `owner/repo` or any github.com URL, including a subfolder (`/tree/main/docs`), to open a public repository with images included |
 | **Images** | PNG, JPEG, GIF, WebP, AVIF and ICO files are stored, previewed with zoom, served to your app, and round-trip through zip and local folders |
 | **Import / export** | Import a `.zip` or download any project as a `.zip` |
-| **Solution Explorer** | Create, rename, delete, drag to move, drop files in from your OS, filter, keyboard navigation |
+| **Solution Explorer** | Create, rename, duplicate, delete, drag to move, upload or drop files from your OS, download a file, filter, keyboard navigation |
 | **Productivity** | Command palette (`Ctrl+Shift+P`), Go to File (`Ctrl+P`), Go to Line (`Ctrl+G`), Find in Files (`Ctrl+Shift+F`), tab drag-reorder, resizable and persisted layout |
 | **Split editor** | `Ctrl+\` or a tab's **Open to the Side** shows a second live view of any file; edits sync instantly |
 | **Zen mode** | `Shift+Alt+Z`: full-screen editor with no chrome |

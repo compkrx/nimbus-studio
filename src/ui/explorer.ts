@@ -1,6 +1,6 @@
 import { h, icon, clear } from '../dom';
 import { ws } from '../workspace';
-import { basename, dirname, fileIcon, join, isValidName, readDirectory, ensurePermission, readFileContent } from '../fs';
+import { basename, dirname, fileIcon, join, isValidName, readDirectory, ensurePermission, readFileContent, dataUrlToBlob } from '../fs';
 import { prompt, confirm, toast, contextMenu } from './dialog';
 
 interface Node { name: string; path: string; folder: boolean; children: Node[] }
@@ -33,6 +33,7 @@ export function createExplorer() {
     h('div', { class: 'pane-toolbar' },
       tb('new-file', 'New File', () => newFile()),
       tb('new-folder', 'New Folder', () => newFolder()),
+      tb('cloud-upload', 'Upload Files', () => uploadFiles()),
       tb('refresh', 'Reload from Disk', () => reload()),
       tb('collapse-all', 'Collapse All', () => { ws.expanded = new Set(['']); draw(); }),
       tb('fold-down', 'Expand All', () => { ws.expanded = new Set(['', ...(ws.project?.folders ?? [])]); draw(); })),
@@ -130,6 +131,9 @@ export function createExplorer() {
       { separator: true },
       { label: 'Rename…', icon: 'edit', hint: 'F2', disabled: isRoot, run: () => rename(n.path) },
       { label: 'Copy Path', icon: 'copy', disabled: isRoot, run: () => navigator.clipboard.writeText(n.path) },
+      { label: 'Duplicate', icon: 'files', disabled: isRoot || n.folder, run: () => duplicate(n.path) },
+      { label: 'Upload Files Here…', icon: 'cloud-upload', run: () => uploadFiles(folder) },
+      { label: 'Download', icon: 'cloud-download', disabled: isRoot || n.folder, run: () => downloadFile(n.path) },
       { separator: true },
       { label: 'Delete', icon: 'trash', hint: 'Del', danger: true, disabled: isRoot, run: () => remove(n.path) },
     ]);
@@ -206,4 +210,46 @@ export async function reload() {
   const { files, folders } = await readDirectory(p.handle);
   ws.replaceFiles(files, folders);
   toast('Reloaded from disk.', 'ok');
+}
+
+export function uploadFiles(dir = ws.rootFolderOf(ws.selected)) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true });
+  input.onchange = async () => {
+    const files = [...(input.files ?? [])];
+    let added = 0, skipped = 0;
+    for (const f of files) {
+      const content = await readFileContent(f);
+      let path = join(dir, f.name);
+      if (content == null) { skipped++; continue; }
+      if (ws.exists(path)) {
+        const ok = await confirm('Replace file?', `"${path}" already exists. Replace it?`, ['Replace', 'Skip']);
+        if (ok !== 'Replace') { skipped++; continue; }
+        const m = ws.model(path);
+        if (m) { m.setValue(content); await ws.save(path); added++; continue; }
+        await safely(() => ws.delete(path));
+      }
+      await safely(async () => { await ws.createFile(path, content, files.length === 1); added++; });
+      path = '';
+    }
+    toast(`Uploaded ${added} file(s)${skipped ? `, skipped ${skipped}` : ''}.`, added ? 'ok' : 'info');
+  };
+  input.click();
+}
+
+export function downloadFile(path: string) {
+  const content = ws.model(path)?.getValue() ?? ws.project?.files[path] ?? '';
+  const blob = content.startsWith('data:') ? dataUrlToBlob(content) : new Blob([content], { type: 'text/plain' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: basename(path) });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+export async function duplicate(path: string) {
+  const name = basename(path);
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  let i = 1, target = join(dirname(path), `${stem} copy${ext}`);
+  while (ws.exists(target)) target = join(dirname(path), `${stem} copy ${++i}${ext}`);
+  await safely(() => ws.createFile(target, ws.model(path)?.getValue() ?? ws.project?.files[path] ?? ''));
 }

@@ -127,6 +127,17 @@ async function revalidateNow() {
   }
 }
 
+let ambientKey = '';
+/** Loose `declare module 'x';` declarations so imports of CDN packages type-check as `any`. */
+export function setAmbientModules(names: string[]) {
+  const key = names.join('\n');
+  if (key === ambientKey) return;
+  ambientKey = key;
+  const content = names.map((n) => `declare module ${JSON.stringify(n)};`).join('\n');
+  ts.typescriptDefaults.addExtraLib(content, 'file:///__nimbus__/packages.d.ts');
+  ts.javascriptDefaults.addExtraLib(content, 'file:///__nimbus__/packages.d.ts');
+}
+
 /** Compile a TS/TSX/JSX model to JavaScript using Monaco's TypeScript worker. */
 export async function transpile(model: monaco.editor.ITextModel): Promise<string> {
   const lang = model.getLanguageId();

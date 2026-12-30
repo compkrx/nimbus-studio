@@ -44,6 +44,22 @@ export async function removeProject(id: string) {
   await set(INDEX, (await listProjects()).filter((m) => m.id !== id));
 }
 
+export async function renameProject(id: string, name: string) {
+  const p = await loadProject(id);
+  if (!p) return;
+  p.name = name;
+  await saveProject(p);
+}
+
+export async function duplicateProject(id: string) {
+  const p = await loadProject(id);
+  if (!p) return null;
+  const copy = newProject(`${p.name} copy`, p.template, { ...p.files });
+  for (const f of p.folders) if (!copy.folders.includes(f)) copy.folders.push(f);
+  await saveProject(copy);
+  return copy;
+}
+
 export function newProject(name: string, template: string, files: Record<string, string>, source: Source = 'browser'): Project {
   const now = Date.now();
   const folders = new Set<string>();

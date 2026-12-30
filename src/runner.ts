@@ -3,6 +3,7 @@ import { transpile } from './monaco';
 import { extname, mimeOf, isImagePath, dataUrlToBlob } from './fs';
 import { log, markerCounts, consoleWrite } from './ui/panels';
 import { settings } from './settings';
+import { bareImports, withImportMap } from './packages';
 
 const CACHE = 'nimbus-preview';
 const base = new URL(import.meta.env.BASE_URL, location.href);
@@ -147,7 +148,9 @@ export async function build(): Promise<string | null> {
     page = RUNNER_PAGE;
     outputs[page] = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${entry.script}</title><style>body{font:14px system-ui;color:#999;padding:24px}</style></head><body><p>Running <b>${entry.script}</b>. Output is in the Console panel.</p><script type="module" src="${encodeURI(entry.script!)}"></script></body></html>`;
   }
-  for (const path of Object.keys(outputs)) if (/\.html?$/i.test(path)) outputs[path] = inject(outputs[path]);
+  const packages = bareImports(outputs);
+  if (packages.length) log(`Packages from esm.sh: ${packages.join(', ')}`);
+  for (const path of Object.keys(outputs)) if (/\.html?$/i.test(path)) outputs[path] = inject(withImportMap(outputs[path], packages));
 
   // 2. serve: Service Worker if available, otherwise self-contained blob URLs
   let url: string;

@@ -47,6 +47,7 @@ class Workspace {
     this.emit('project');
     this.emit('tree');
     for (const f of openFiles) if (f in project.files) this.openFile(f);
+    if (openFiles[0] in project.files) this.openFile(openFiles[0]);
     void saveProject(project);
   }
 
@@ -208,7 +209,7 @@ class Workspace {
     }
   }
 
-  async createFile(path: string, content = '') {
+  async createFile(path: string, content = '', open = true) {
     if (!this.project) return;
     if (this.exists(path)) throw new Error(`"${path}" already exists.`);
     await this.disk((root) => writeDiskFile(root, path, content));
@@ -218,7 +219,7 @@ class Workspace {
     this.persist();
     this.emit('tree');
     this.emit('saved', path);
-    this.openFile(path);
+    if (open) this.openFile(path);
   }
 
   async createFolder(path: string) {

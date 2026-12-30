@@ -1,8 +1,9 @@
 import { h, icon, clear } from '../dom';
 import { monaco } from '../monaco';
 import { ws } from '../workspace';
+import { createTerminal } from './terminal';
 
-export type PanelTab = 'errors' | 'output' | 'console';
+export type PanelTab = 'errors' | 'output' | 'console' | 'terminal';
 
 // ---------- Output ----------
 const outputLines: { time: Date; text: string; kind: string }[] = [];
@@ -50,8 +51,8 @@ export function createBottomPanel(opts: { reveal: (path: string, line: number, c
   const body = h('div', { class: 'panel-body' });
   const tools = h('div', { class: 'panel-tools' });
   const tabBar = h('div', { class: 'panel-tabs', role: 'tablist' });
-  const labels: Record<PanelTab, string> = { errors: 'Error List', output: 'Output', console: 'Console' };
-  for (const t of ['errors', 'output', 'console'] as PanelTab[]) {
+  const labels: Record<PanelTab, string> = { errors: 'Error List', output: 'Output', console: 'Console', terminal: 'Terminal' };
+  for (const t of ['errors', 'output', 'console', 'terminal'] as PanelTab[]) {
     tabs[t] = h('button', { class: 'panel-tab', role: 'tab', onclick: () => show(t) }, labels[t]);
     tabBar.append(tabs[t]);
   }
@@ -145,24 +146,46 @@ export function createBottomPanel(opts: { reveal: (path: string, line: number, c
       const ic = { error: 'error', warn: 'warning', info: 'info', input: 'chevron-right', result: 'arrow-small-left', system: 'debug-restart' }[e.level];
       consoleList.append(h('div', { class: `con-line ${e.level}` },
         h('span', { class: 'con-icon' }, ic ? icon(ic) : null),
-        h('pre', {}, e.text),
+        h('pre', {}, linkify(e.text, opts.reveal)),
         e.count > 1 ? h('span', { class: 'badge' }, String(e.count)) : null));
     }
     if (atBottom) consoleList.scrollTop = consoleList.scrollHeight;
   }
   consoleListeners.add(drawConsole);
 
+  const terminal = createTerminal();
+  tabs.terminal.replaceChildren(icon('terminal-bash'), ' Terminal');
+
   function show(t: PanelTab) {
     current = t;
     for (const [k, b] of Object.entries(tabs)) { b.classList.toggle('active', k === t); b.setAttribute('aria-selected', String(k === t)); }
     clear(body);
     clear(tools);
-    body.append(t === 'errors' ? errorsView : t === 'output' ? outputView : consoleView);
+    body.append(t === 'errors' ? errorsView : t === 'output' ? outputView : t === 'console' ? consoleView : terminal.el);
     drawErrors(); drawOutput(); drawConsole();
     if (t === 'console') requestAnimationFrame(() => input.focus());
+    if (t === 'terminal') requestAnimationFrame(() => terminal.focus());
   }
   show('output');
   return { el, show, get current() { return current; } };
+}
+
+/** Turn `File "main.py", line 8` and `(app.js:12)` into links that jump to the source. */
+function linkify(text: string, reveal: (path: string, line: number, col: number) => void) {
+  const re = /File "([^"]+)", line (\d+)|\(([\w./-]+\.(?:js|ts|mjs|tsx|jsx)):(\d+)\)/g;
+  const out: (string | HTMLElement)[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const path = m[1] ?? m[3];
+    const line = Number(m[2] ?? m[4]);
+    const file = ws.files.find((f) => f === path || f.endsWith('/' + path));
+    if (!file) continue;
+    out.push(text.slice(last, m.index));
+    out.push(h('a', { class: 'src-link', href: '#', onclick: (ev: Event) => { ev.preventDefault(); reveal(file, line, 1); } }, m[0]));
+    last = m.index! + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
 }
 
 function toggle(ic: string, label: string, on: boolean, set: (v: boolean) => void) {

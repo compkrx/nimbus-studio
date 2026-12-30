@@ -16,9 +16,11 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Live reload** | The running preview rebuilds whenever you save. Turn on auto save for instant feedback |
 | **Share links** | Copy a link that contains the whole project, compressed into the URL hash. Nothing is uploaded, and recipients get their own copy. Code from a link asks for permission before it first runs |
 | **Markdown preview** | Live, sandboxed rendering of `.md` files (`Ctrl+Alt+V`) |
+| **Python** | Real CPython 3.13 via Pyodide (WebAssembly) in a Web Worker. Multi-file imports, auto-install of packages like numpy, clean tracebacks with clickable file/line links, and Stop to kill runaway programs |
+| **Terminal** | A shell over your project: `ls`, `cd`, `tree`, `cat`, `grep`, `find`, `mkdir`, `mv`, `cp`, `rm`, `echo > file`, `run`, `python file.py`, tab completion and history |
 | **Console** | Captures `console.*`, uncaught errors and rejected promises from the running app. Includes a REPL that evaluates code inside the app |
 | **Error List** | Live diagnostics across files (renaming an export updates errors in the files that import it), filterable by severity or file. Click a row to jump to the error |
-| **Projects** | Nine templates (Web App, TypeScript Web App, React App (TSX), Vue App, Tailwind Landing Page, Three.js 3D Scene, Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent |
+| **Projects** | Ten templates (Python Script, Web App, TypeScript Web App, React App (TSX), Vue App, Tailwind Landing Page, Three.js 3D Scene, Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent |
 | **Local folders** | Open a folder from disk and edit it in place (File System Access API, Chromium browsers) |
 | **Import / export** | Import a `.zip` (GitHub downloads work) or download any project as a `.zip` |
 | **Solution Explorer** | Create, rename, delete, drag to move, drop files in from your OS, filter, keyboard navigation |
@@ -51,7 +53,8 @@ The build is fully static, so you can host `dist/` anywhere that serves over HTT
 | New file | `Alt+N` |
 | Close tab | `Alt+W` |
 | Toggle bottom panel | `Ctrl+J` |
-| Console | ``Ctrl+` `` |
+| Terminal | ``Ctrl+` `` |
+| Console | `Ctrl+Shift+Y` |
 | Properties | `F4` |
 | Options | `Ctrl+,` |
 

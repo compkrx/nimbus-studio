@@ -6,6 +6,7 @@ import { settings, updateSettings, onSettings } from '../settings';
 import { fileIcon, basename, extname, saveProject } from '../fs';
 import { marked } from 'marked';
 import { listVersions } from '../history';
+import { runPython, stopPython } from '../python';
 import { timeAgo } from '../dom';
 import { languageOf } from '../fs';
 import { build } from '../runner';
@@ -285,8 +286,35 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     return true;
   }
 
+  /** Which Python file Run should execute, if any: the active .py file, or main.py in a project without HTML. */
+  function pythonEntry() {
+    const a = ws.active;
+    if (a?.endsWith('.py')) return a;
+    if (ws.files.some((f) => /\.html?$/i.test(f))) return null;
+    if (ws.files.some((f) => /\.(m?js|tsx?)$/.test(f) && !f.endsWith('.d.ts'))) return null;
+    return ['main.py', 'app.py', '__main__.py'].find((f) => ws.files.includes(f)) ?? ws.files.find((f) => f.endsWith('.py')) ?? null;
+  }
+
+  async function runPythonProject(entry: string) {
+    if (settings.saveBeforeRun) await ws.saveAll();
+    const files: Record<string, string> = {};
+    for (const f of ws.files) files[f] = settings.saveBeforeRun ? ws.project!.files[f] : ws.model(f)?.getValue() ?? ws.project!.files[f];
+    log(`------ Python: running ${entry} ------`);
+    consoleWrite('system', `python ${entry}  (${new Date().toLocaleTimeString()})`);
+    show('console');
+    ws.status('Starting Python…', 'busy');
+    const r = await runPython(files, entry, {
+      out: (level, text) => consoleWrite(level, text),
+      status: (text) => ws.status(text, 'busy'),
+    });
+    if (r.ok) { log(`========== Python: exited normally — ${r.ms} ms ==========`, 'ok'); ws.status('Python program finished', 'ok'); }
+    else if (r.ms) { log('========== Python: exited with an error (see Console) ==========', 'error'); ws.status('Python program failed', 'error'); }
+  }
+
   async function runAppInner(external: boolean, quiet: boolean) {
     if (!(await confirmTrust())) return;
+    const py = !external && !quiet ? pythonEntry() : null;
+    if (py) return runPythonProject(py);
     mdPath = null;
     iframe.removeAttribute('sandbox');
     iframe.removeAttribute('srcdoc');
@@ -489,7 +517,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'view.properties', category: 'View', title: 'Properties Window', icon: 'settings', key: 'F4', run: () => setLayout({ props: !layout.props }) },
     { id: 'view.errors', category: 'View', title: 'Error List', icon: 'error', key: 'Ctrl+Shift+M', run: () => show('errors') },
     { id: 'view.output', category: 'View', title: 'Output', icon: 'output', key: 'Ctrl+Shift+U', run: () => show('output') },
-    { id: 'view.console', category: 'View', title: 'Console', icon: 'terminal', key: 'Ctrl+`', run: () => show('console') },
+    { id: 'view.console', category: 'View', title: 'Console', icon: 'terminal', key: 'Ctrl+Shift+Y', run: () => show('console') },
+    { id: 'view.terminal', category: 'View', title: 'Terminal', icon: 'terminal-bash', key: 'Ctrl+`', run: () => show('terminal') },
     { id: 'view.togglePanel', category: 'View', title: 'Toggle Bottom Panel', icon: 'layout-panel', key: 'Ctrl+J', run: () => setLayout({ panel: !layout.panel }) },
     { id: 'view.preview', category: 'View', title: 'Toggle Preview', icon: 'open-preview', key: 'Ctrl+Shift+V', run: () => (layout.preview || currentUrl ? setLayout({ preview: !layout.preview }) : runApp()) },
     { id: 'view.wordWrap', category: 'View', title: 'Toggle Word Wrap', icon: 'word-wrap', key: 'Alt+Z', run: () => updateSettings({ wordWrap: !settings.wordWrap }) },
@@ -501,7 +530,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'view.markdown', category: 'View', title: 'Open Markdown Preview', icon: 'open-preview', key: 'Ctrl+Alt+V', enabled: () => !!ws.active && extname(ws.active) === 'md', run: () => openMarkdownPreview() },
     { id: 'build.run', category: 'Debug', title: 'Start', icon: 'play', key: 'F5', enabled: hasProject, run: () => runApp() },
     { id: 'build.runExternal', category: 'Debug', title: 'Start in New Browser Tab', icon: 'link-external', key: 'Ctrl+F5', enabled: hasProject, run: () => runApp(true) },
-    { id: 'build.stop', category: 'Debug', title: 'Stop', icon: 'debug-stop', key: 'Shift+F5', run: () => { mdPath = null; iframe.removeAttribute('srcdoc'); iframe.src = 'about:blank'; currentUrl = null; previewUrl.textContent = 'Not running'; setLayout({ preview: false }); ws.status('Stopped'); } },
+    { id: 'build.stop', category: 'Debug', title: 'Stop', icon: 'debug-stop', key: 'Shift+F5', run: () => { if (stopPython()) { consoleWrite('warn', 'Python program stopped.'); log('Python program stopped.', 'warn'); } mdPath = null; iframe.removeAttribute('srcdoc'); iframe.src = 'about:blank'; currentUrl = null; previewUrl.textContent = 'Not running'; setLayout({ preview: false }); ws.status('Stopped'); } },
     { id: 'build.clearConsole', category: 'Debug', title: 'Clear Console', icon: 'clear-all', run: consoleClear },
     { id: 'tools.settings', category: 'Tools', title: 'Options…', icon: 'settings-gear', key: 'Ctrl+,', run: openSettings },
     { id: 'tools.shortcuts', category: 'Help', title: 'Keyboard Shortcuts', icon: 'keyboard', run: openShortcuts },
@@ -572,7 +601,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const MENUS: [string, (string | '-')[]][] = [
     ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
     ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
-    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
+    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
     ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],
     ['Debug', ['build.run', 'build.runExternal', 'build.stop', '-', 'build.clearConsole']],
     ['Tools', ['view.palette', 'tools.settings']],

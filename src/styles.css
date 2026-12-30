@@ -585,3 +585,17 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
 .history-row .btn { height: 26px; padding: 0 12px; }
 .history-text { flex: 1; min-width: 0; }
 .history-text .tag { margin-left: 8px; }
+.src-link { color: var(--accent-2); text-decoration: underline; text-underline-offset: 2px; }
+
+/* terminal */
+.terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 6px 12px; cursor: text; background: var(--editor); }
+.term-out { overflow: auto; flex: 0 1 auto; }
+.term-row { white-space: pre-wrap; word-break: break-word; min-height: 1.4em; }
+.term-row.cmd { color: var(--text); }
+.term-row.cmd::first-line { color: var(--ok); }
+.term-row.err { color: var(--danger); }
+.term-row.ok { color: var(--ok); }
+.term-row.dim { color: var(--muted); }
+.term-line { display: flex; align-items: center; }
+.term-prompt { color: var(--ok); white-space: pre; font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace; font-size: 12.5px; }
+.term-input { flex: 1; border: 0; outline: none; background: none; color: var(--text); padding: 0; }

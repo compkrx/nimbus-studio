@@ -426,6 +426,57 @@ console.log('Drag to orbit, scroll to zoom.');
     },
   },
   {
+    id: 'python',
+    name: 'Python Script',
+    description: 'Real CPython 3.13 running in your browser via WebAssembly (Pyodide). Imports like numpy install automatically.',
+    icon: 'symbol-namespace',
+    tags: ['Python', 'Pyodide'],
+    open: ['main.py', 'shapes.py'],
+    files: {
+      'main.py': `from shapes import Circle, Rectangle
+import statistics
+
+shapes = [Circle(1.5), Rectangle(2, 3), Circle(0.5), Rectangle(4, 1)]
+
+print(f"{'Shape':<12}{'Area':>8}")
+print("-" * 20)
+for s in sorted(shapes, key=lambda s: s.area(), reverse=True):
+    print(f"{s.name:<12}{s.area():>8.2f}")
+
+areas = [s.area() for s in shapes]
+print()
+print("mean area:  ", round(statistics.mean(areas), 2))
+print("median area:", round(statistics.median(areas), 2))
+
+# Packages from the Pyodide distribution load on demand, e.g.:
+# import numpy as np
+# print(np.linspace(0, 1, 5))
+`,
+      'shapes.py': `import math
+from dataclasses import dataclass
+
+
+@dataclass
+class Circle:
+    radius: float
+    name: str = "circle"
+
+    def area(self) -> float:
+        return math.pi * self.radius ** 2
+
+
+@dataclass
+class Rectangle:
+    width: float
+    height: float
+    name: str = "rectangle"
+
+    def area(self) -> float:
+        return self.width * self.height
+`,
+    },
+  },
+  {
     id: 'console',
     name: 'Console App (TypeScript)',
     description: 'No UI, just code. Output goes to the Console panel, like a terminal program.',

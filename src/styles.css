@@ -662,3 +662,33 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
 .find-hit.lang { grid-template-columns: 1fr auto; padding-left: 8px; }
 .find-hit.lang.on { background: var(--accent-soft); }
 .title-project { cursor: pointer; }
+
+/* pane tabs + source control */
+.pane-head.pane-tabs { padding-left: 4px; gap: 2px; }
+.pane-tab { display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 8px; border: 0; background: none; color: var(--muted); font-weight: 600; font-size: 12px; cursor: pointer; position: relative; white-space: nowrap; }
+.pane-tab .codicon { font-size: 14px; }
+.pane-tab:hover { color: var(--text); }
+.pane-tab.active { color: var(--text); }
+.pane-tab.active::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
+.scm { overflow: auto; }
+.scm-compose { display: flex; flex-direction: column; gap: 6px; padding: 8px; flex: none; }
+.scm-message { height: auto; min-height: 52px; padding: 6px 8px; resize: vertical; font: inherit; }
+.scm-commit { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.scm-section { display: flex; align-items: center; gap: 4px; padding: 8px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); flex: none; }
+.scm-section .icon-btn { margin-left: auto; width: 22px; height: 22px; }
+.scm-list { flex: none; }
+.scm-empty { padding: 4px 12px 8px; font-size: 12px; }
+.scm-row { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 12px; cursor: pointer; }
+.scm-row:hover { background: var(--hover); }
+.scm-row .icon-btn { width: 22px; height: 22px; visibility: hidden; margin-left: auto; }
+.scm-row:hover .icon-btn { visibility: visible; }
+.scm-name { white-space: nowrap; }
+.scm-dir { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.scm-status { font-weight: 700; font-size: 11px; width: 14px; text-align: center; flex: none; }
+.s-A { color: var(--ok); } .s-M { color: var(--warn); } .s-D { color: var(--danger); }
+.scm-commit-row { display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; }
+.scm-commit-row:hover { background: var(--hover); }
+.scm-commit-row .icon-btn { width: 22px; height: 22px; visibility: hidden; }
+.scm-commit-row:hover .icon-btn { visibility: visible; }
+.scm-commit-text { flex: 1; min-width: 0; }
+.scm-commit-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

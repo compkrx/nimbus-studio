@@ -11,6 +11,7 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Editor** | Monaco (the engine behind VS Code): IntelliSense, go to definition, rename symbol, formatting, sticky scroll, bracket colors, minimap |
 | **Languages** | Full language services for TypeScript, JavaScript, HTML, CSS/SCSS/Less and JSON, plus syntax highlighting for 80+ more |
 | **Run (F5)** | Builds the project and runs it in a live preview. TypeScript is compiled on the fly, and ES modules and extensionless imports resolve, because a Service Worker serves the project like a real web server |
+| **Source Control** | `Ctrl+Shift+G`: commit the whole project with a message, see Added/Modified/Deleted files, diff against the last commit, discard changes, compare with or check out any earlier commit. Stored in your browser |
 | **Local history** | Every save keeps a snapshot (40 per file). Compare any version in a side-by-side diff and restore it, with undo. **Compare with Saved** shows your unsaved changes |
 | **Emmet** | `ul>li.item*3` + Tab in HTML; CSS abbreviations too |
 | **npm packages, no install** | `import confetti from 'canvas-confetti'` just works: bare imports are mapped to esm.sh automatically, and the editor stops reporting missing modules |

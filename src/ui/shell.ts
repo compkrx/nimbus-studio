@@ -16,6 +16,7 @@ import { createShareLink, MAX_LINK } from '../share';
 import { createExplorer, newFile, newFolder, rename, remove, reload, uploadFiles } from './explorer';
 import { createBottomPanel, createProperties, consoleWrite, consoleClear, markerCounts, log, type PanelTab } from './panels';
 import { openPalette } from './palette';
+import { createScm } from './scm';
 import { confirm, toast, contextMenu, showPanel, prompt } from './dialog';
 import { logo, openGitHubDialog, type OpenFn } from './start';
 
@@ -421,7 +422,30 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     return h('div', { class: 'pane-head' }, h('span', { class: 'pane-title' }, icon(ic), title),
       h('div', { class: 'pane-actions' }, h('button', { class: 'icon-btn', title: `Hide ${title}`, onclick: close }, icon('close'))));
   }
-  const explorerPane = h('div', { class: 'pane' }, paneHead('Solution Explorer', 'list-tree', () => setLayout({ right: false })), explorer.el);
+  // Solution Explorer and Source Control share the top-right pane as tabs.
+  const scmBadge = h('span', { class: 'badge', hidden: true });
+  const scm = createScm({
+    openDiff: (path, original, label, actions) => openDiff(path, original, label, actions),
+    onCount: (n) => { scmBadge.textContent = String(n); scmBadge.hidden = !n; scmStatus.replaceChildren(icon('source-control'), n ? ` ${n}` : ''); scmStatus.title = n ? `${n} uncommitted change(s)` : 'Source Control: no changes'; },
+  });
+  let rightView: 'explorer' | 'scm' = 'explorer';
+  const currentRightView = () => rightView;
+  void currentRightView;
+  const explorerTab = h('button', { class: 'pane-tab active', onclick: () => setRightView('explorer') }, icon('list-tree'), 'Solution Explorer');
+  const scmTab = h('button', { class: 'pane-tab', onclick: () => setRightView('scm') }, icon('source-control'), 'Source Control', scmBadge);
+  function setRightView(v: 'explorer' | 'scm') {
+    rightView = v;
+    explorerTab.classList.toggle('active', v === 'explorer');
+    scmTab.classList.toggle('active', v === 'scm');
+    explorer.el.hidden = v !== 'explorer';
+    scm.el.hidden = v !== 'scm';
+    if (v === 'scm') { void scm.refresh(); scm.focus(); }
+  }
+  const explorerPane = h('div', { class: 'pane' },
+    h('div', { class: 'pane-head pane-tabs' }, explorerTab, scmTab,
+      h('div', { class: 'pane-actions' }, h('button', { class: 'icon-btn', title: 'Hide', onclick: () => setLayout({ right: false }) }, icon('close')))),
+    explorer.el, scm.el);
+  scm.el.hidden = true;
   const propsPane = h('div', { class: 'pane' }, paneHead('Properties', 'settings', () => setLayout({ props: false })), properties.el);
 
   // ---------- splitters ----------
@@ -535,8 +559,9 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const eol = h('span', { class: 'status-item' });
   const lang = h('button', { class: 'status-item btn-link', title: 'Change Language Mode', onclick: () => pickLanguage() });
   const source = h('span', { class: 'status-item' });
+  const scmStatus = h('button', { class: 'status-item btn-link', title: 'Source Control', onclick: () => { setLayout({ right: true }); setRightView('scm'); } }, icon('source-control'));
   const status = h('footer', { class: 'statusbar' },
-    statusText, problems, h('span', { class: 'spacer' }), cursorPos, indent, h('span', { class: 'status-item' }, 'UTF-8'), eol, lang, source);
+    statusText, scmStatus, problems, h('span', { class: 'spacer' }), cursorPos, indent, h('span', { class: 'status-item' }, 'UTF-8'), eol, lang, source);
   function drawStatus() {
     const m = editor.getModel();
     const pos = editor.getPosition();
@@ -614,7 +639,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'view.palette', category: 'View', title: 'Command Palette…', icon: 'symbol-event', key: 'Ctrl+Shift+P', run: () => openPalette('>') },
     { id: 'view.paletteF1', title: 'Command Palette', key: 'F1', run: () => openPalette('>') },
     { id: 'view.quickOpen', category: 'View', title: 'Go to File…', icon: 'go-to-file', key: 'Ctrl+P', enabled: hasProject, run: () => openPalette('') },
-    { id: 'view.explorer', category: 'View', title: 'Solution Explorer', icon: 'list-tree', key: 'Ctrl+Alt+L', run: () => { setLayout({ right: true }); explorer.focusTree(); } },
+    { id: 'view.explorer', category: 'View', title: 'Solution Explorer', icon: 'list-tree', key: 'Ctrl+Alt+L', run: () => { setLayout({ right: true }); setRightView('explorer'); explorer.focusTree(); } },
+    { id: 'view.scm', category: 'View', title: 'Source Control', icon: 'source-control', key: 'Ctrl+Shift+G', run: () => { setLayout({ right: true }); setRightView('scm'); } },
     { id: 'view.searchExplorer', title: 'Search Solution Explorer', key: 'Ctrl+;', run: () => { setLayout({ right: true }); explorer.focusSearch(); } },
     { id: 'view.properties', category: 'View', title: 'Properties Window', icon: 'settings', key: 'F4', run: () => setLayout({ props: !layout.props }) },
     { id: 'view.errors', category: 'View', title: 'Error List', icon: 'error', key: 'Ctrl+Shift+M', run: () => show('errors') },
@@ -739,7 +765,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const MENUS: [string, (string | '-')[]][] = [
     ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.cloneGitHub', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.reopenClosed', 'file.closeAll', 'file.closeProject']],
     ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
-    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.split', 'view.zen', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
+    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.scm', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.split', 'view.zen', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
     ['Project', ['file.newFile', 'file.newFolder', 'file.upload', '-', 'file.renameProject', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],
     ['Debug', ['build.run', 'build.runExternal', 'build.stop', '-', 'build.clearConsole']],
     ['Tools', ['view.palette', 'tools.settings']],

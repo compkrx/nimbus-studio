@@ -41,6 +41,7 @@ export async function loadProject(id: string) {
 export async function removeProject(id: string) {
   await del(pkey(id));
   await del(`nimbus:history:${id}`);
+  await del(`nimbus:vcs:${id}`);
   await set(INDEX, (await listProjects()).filter((m) => m.id !== id));
 }
 

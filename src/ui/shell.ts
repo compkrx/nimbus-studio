@@ -1,0 +1,595 @@
+import { h, icon, clear, debounce } from '../dom';
+import { monaco } from '../monaco';
+import { ws } from '../workspace';
+import * as commands from '../commands';
+import { settings, updateSettings, onSettings } from '../settings';
+import { fileIcon, basename } from '../fs';
+import { build } from '../runner';
+import { downloadZip, pickFolder, pickZip } from '../projects';
+import { createExplorer, newFile, newFolder, rename, remove, reload } from './explorer';
+import { createBottomPanel, createProperties, consoleWrite, consoleClear, markerCounts, log, type PanelTab } from './panels';
+import { openPalette } from './palette';
+import { confirm, toast, contextMenu, showPanel } from './dialog';
+import { logo, type OpenFn } from './start';
+
+interface Layout { right: boolean; props: boolean; panel: boolean; preview: boolean; rightW: number; propsH: number; panelH: number; previewW: number }
+const LAYOUT_KEY = 'nimbus:layout';
+const DEFAULT_LAYOUT: Layout = { right: true, props: true, panel: true, preview: false, rightW: 300, propsH: 220, panelH: 220, previewW: 480 };
+
+export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => void; onOpen: OpenFn }) {
+  clear(root);
+  let layout: Layout = { ...DEFAULT_LAYOUT, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'), preview: false };
+  const saveLayout = debounce(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)), 200);
+
+  // ---------- editor ----------
+  const editorHost = h('div', { class: 'editor-host' });
+  const welcome = h('div', { class: 'editor-welcome' });
+  const tabStrip = h('div', { class: 'tabs', role: 'tablist' });
+  const breadcrumbs = h('div', { class: 'breadcrumbs' });
+  const editorGroup = h('div', { class: 'editor-group' }, tabStrip, breadcrumbs, editorHost, welcome);
+  const editor = monaco.editor.create(editorHost, {
+    model: null,
+    theme: settings.theme === 'light' ? 'nimbus-light' : 'nimbus-dark',
+    automaticLayout: true,
+    fontSize: settings.fontSize,
+    fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas, 'SF Mono', monospace",
+    fontLigatures: true,
+    minimap: { enabled: settings.minimap },
+    wordWrap: settings.wordWrap ? 'on' : 'off',
+    smoothScrolling: true,
+    cursorSmoothCaretAnimation: 'on',
+    bracketPairColorization: { enabled: true },
+    guides: { bracketPairs: 'active' },
+    stickyScroll: { enabled: true },
+    renderWhitespace: 'selection',
+    padding: { top: 8 },
+    scrollBeyondLastLine: false,
+    'semanticHighlighting.enabled': true,
+  } as monaco.editor.IStandaloneEditorConstructionOptions);
+  const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
+  let shownPath: string | null = null;
+
+  function syncEditor() {
+    if (shownPath && ws.model(shownPath)) viewStates.set(shownPath, editor.saveViewState());
+    const path = ws.active;
+    shownPath = path;
+    const model = path ? ws.model(path) ?? null : null;
+    editor.setModel(model);
+    if (path && model) {
+      const vs = viewStates.get(path);
+      if (vs) editor.restoreViewState(vs);
+      editor.focus();
+    }
+    editorHost.hidden = !model;
+    welcome.hidden = !!model;
+    breadcrumbs.hidden = !model;
+    drawBreadcrumbs();
+    drawStatus();
+    document.title = `${path ? basename(path) + ' — ' : ''}${ws.project?.name ?? ''} — Nimbus Studio`;
+  }
+
+  function drawBreadcrumbs() {
+    clear(breadcrumbs);
+    const path = ws.active;
+    if (!path) return;
+    const parts = path.split('/');
+    breadcrumbs.append(h('span', { class: 'crumb' }, icon('project'), ws.project?.name ?? ''));
+    parts.forEach((p, i) => {
+      breadcrumbs.append(icon('chevron-right', 'crumb-sep'));
+      const last = i === parts.length - 1;
+      const [ic, color] = last ? fileIcon(path) : ['folder', 'c-folder'];
+      breadcrumbs.append(h('span', { class: 'crumb', onclick: () => { if (!last) { const dir = parts.slice(0, i + 1).join('/'); ws.expanded.add(dir); ws.select(dir); } } }, icon(ic, color), p));
+    });
+  }
+
+  function drawWelcome() {
+    clear(welcome);
+    const row = (id: string) => {
+      const c = commands.get(id)!;
+      return h('button', { class: 'welcome-row', onclick: () => commands.run(id) }, h('span', {}, c.title), h('kbd', {}, commands.shortcutText(c)));
+    };
+    welcome.append(h('div', { class: 'welcome-inner' },
+      h('div', { class: 'welcome-logo' }, logo()),
+      h('h2', {}, ws.project?.name ?? ''),
+      h('div', { class: 'welcome-rows' }, row('view.quickOpen'), row('view.palette'), row('file.newFile'), row('build.run'), row('edit.findInFiles'))));
+  }
+
+  // ---------- tabs ----------
+  let dragTab: string | null = null;
+  function drawTabs() {
+    clear(tabStrip);
+    for (const path of ws.tabs) {
+      const dirty = ws.isDirty(path);
+      const [ic, color] = fileIcon(path);
+      const dupe = ws.tabs.filter((t) => basename(t) === basename(path)).length > 1;
+      const tab = h('div', { class: `tab ${path === ws.active ? 'active' : ''} ${dirty ? 'dirty' : ''}`, role: 'tab', 'aria-selected': String(path === ws.active), title: path, draggable: true },
+        icon(ic, color),
+        h('span', { class: 'tab-label' }, basename(path), dupe ? h('span', { class: 'tab-dir' }, path.split('/').slice(-2, -1)[0] ?? '') : null),
+        h('button', { class: 'tab-close', title: 'Close (Alt+W)', 'aria-label': 'Close', onclick: (e: Event) => { e.stopPropagation(); void closeTab(path); } }, icon('close'), h('span', { class: 'tab-dot' })));
+      tab.addEventListener('mousedown', (e) => { if (e.button === 1) { e.preventDefault(); void closeTab(path); } });
+      tab.addEventListener('click', () => ws.openFile(path));
+      tab.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        contextMenu(e.clientX, e.clientY, [
+          { label: 'Close', hint: 'Alt+W', run: () => closeTab(path) },
+          { label: 'Close Others', run: () => closeMany(ws.tabs.filter((t) => t !== path)) },
+          { label: 'Close Saved', run: () => closeMany(ws.tabs.filter((t) => !ws.isDirty(t))) },
+          { label: 'Close All', run: () => closeMany([...ws.tabs]) },
+          { separator: true },
+          { label: 'Copy Path', icon: 'copy', run: () => navigator.clipboard.writeText(path) },
+          { label: 'Reveal in Solution Explorer', icon: 'list-tree', run: () => reveal(path) },
+          { label: 'Rename…', icon: 'edit', run: () => rename(path) },
+        ]);
+      });
+      tab.addEventListener('dragstart', (e) => { dragTab = path; e.dataTransfer!.effectAllowed = 'move'; });
+      tab.addEventListener('dragover', (e) => { if (dragTab) { e.preventDefault(); tab.classList.add('drop'); } });
+      tab.addEventListener('dragleave', () => tab.classList.remove('drop'));
+      tab.addEventListener('drop', (e) => { e.preventDefault(); tab.classList.remove('drop'); if (dragTab) ws.moveTab(dragTab, ws.tabs.indexOf(path)); dragTab = null; });
+      tabStrip.append(tab);
+    }
+    tabStrip.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  tabStrip.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { tabStrip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+  tabStrip.addEventListener('dblclick', (e) => e.target === tabStrip && newFile());
+
+  async function closeTab(path: string) {
+    if (ws.isDirty(path)) {
+      const r = await confirm('Save changes?', `Do you want to save the changes you made to ${basename(path)}?`, ['Save', "Don't Save", 'Cancel']);
+      if (r === 'Save') await ws.save(path);
+      else if (r === "Don't Save") ws.revert(path);
+      else return false;
+    }
+    viewStates.delete(path);
+    ws.closeTab(path);
+    return true;
+  }
+  async function closeMany(paths: string[]) {
+    for (const p of paths) if (!(await closeTab(p))) return false;
+    return true;
+  }
+
+  // ---------- preview ----------
+  const iframe = h('iframe', { class: 'preview-frame', title: 'App preview', allow: 'clipboard-read; clipboard-write; fullscreen' });
+  const previewUrl = h('span', { class: 'preview-url mono' }, 'Not running');
+  let device: 'full' | 'tablet' | 'phone' = 'full';
+  const deviceBtn = h('button', { class: 'icon-btn', title: 'Device size', onclick: () => {
+    device = device === 'full' ? 'tablet' : device === 'tablet' ? 'phone' : 'full';
+    frameWrap.dataset.device = device;
+    deviceBtn.replaceChildren(icon(device === 'full' ? 'screen-full' : device === 'tablet' ? 'device-desktop' : 'device-mobile'));
+  } }, icon('screen-full'));
+  const frameWrap = h('div', { class: 'preview-wrap', dataset: { device } }, iframe);
+  let currentUrl: string | null = null;
+  const previewPane = h('div', { class: 'preview' },
+    h('div', { class: 'pane-head' },
+      h('span', { class: 'pane-title' }, icon('play-circle'), 'Preview'),
+      previewUrl,
+      h('div', { class: 'pane-actions' },
+        deviceBtn,
+        h('button', { class: 'icon-btn', title: 'Rebuild and reload (F5)', onclick: () => commands.run('build.run') }, icon('refresh')),
+        h('button', { class: 'icon-btn', title: 'Open in new browser tab (Ctrl+F5)', onclick: () => currentUrl ? window.open(currentUrl, '_blank') : commands.run('build.runExternal') }, icon('link-external')),
+        h('button', { class: 'icon-btn', title: 'Stop (Shift+F5)', onclick: () => commands.run('build.stop') }, icon('close')))),
+    frameWrap);
+
+  window.addEventListener('message', (e) => {
+    if (e.source !== iframe.contentWindow || !e.data?.__nimbus) return;
+    if (e.data.__nimbus === 'console') consoleWrite(e.data.level, (e.data.args as string[]).join(' '));
+    else if (e.data.__nimbus === 'clear') consoleClear();
+  });
+
+  async function runApp(external = false) {
+    const ext = external ? window.open('about:blank', '_blank') : null;
+    ws.status('Building…', 'busy');
+    try {
+      const url = await build();
+      if (!url) { ext?.close(); ws.status('Build failed', 'error'); show('output'); return; }
+      ws.status('Running', 'ok');
+      if (external && ext) { ext.location.href = url; return; }
+      currentUrl = url;
+      previewUrl.textContent = url.replace(/^.*\/preview\/[^/]+\//, '/').replace(/\?v=\d+$/, '');
+      iframe.src = url;
+      setLayout({ preview: true });
+      if (previewUrl.textContent === '/__nimbus_run__.html') show('console');
+    } catch (e) {
+      ext?.close();
+      log(String((e as Error).stack ?? e), 'error');
+      ws.status('Build failed', 'error');
+      show('output');
+    }
+  }
+
+  // ---------- panels ----------
+  const explorer = createExplorer();
+  const properties = createProperties();
+  const bottom = createBottomPanel({
+    reveal: (path, line, col) => { ws.openFile(path); editor.revealPositionInCenter({ lineNumber: line, column: col }); editor.setPosition({ lineNumber: line, column: col }); editor.focus(); },
+    evaluate: (code) => { if (!currentUrl || !iframe.contentWindow) return false; iframe.contentWindow.postMessage({ __nimbus: 'eval', code }, '*'); return true; },
+    onClose: () => setLayout({ panel: false }),
+  });
+  function show(t: PanelTab) { setLayout({ panel: true }); bottom.show(t); }
+
+  function paneHead(title: string, ic: string, close: () => void) {
+    return h('div', { class: 'pane-head' }, h('span', { class: 'pane-title' }, icon(ic), title),
+      h('div', { class: 'pane-actions' }, h('button', { class: 'icon-btn', title: `Hide ${title}`, onclick: close }, icon('close'))));
+  }
+  const explorerPane = h('div', { class: 'pane' }, paneHead('Solution Explorer', 'list-tree', () => setLayout({ right: false })), explorer.el);
+  const propsPane = h('div', { class: 'pane' }, paneHead('Properties', 'settings', () => setLayout({ props: false })), properties.el);
+
+  // ---------- splitters ----------
+  function splitter(dir: 'x' | 'y', key: 'rightW' | 'propsH' | 'panelH' | 'previewW', min: number) {
+    const s = h('div', { class: `splitter ${dir}`, role: 'separator' });
+    s.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      s.setPointerCapture(e.pointerId);
+      const start = dir === 'x' ? e.clientX : e.clientY;
+      const initial = layout[key];
+      document.body.classList.add(`resizing-${dir}`);
+      const move = (ev: PointerEvent) => {
+        const delta = start - (dir === 'x' ? ev.clientX : ev.clientY);
+        const max = (dir === 'x' ? innerWidth : innerHeight) * 0.75;
+        layout[key] = Math.round(Math.max(min, Math.min(max, initial + delta)));
+        applyLayout();
+      };
+      const up = () => { s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', up); document.body.classList.remove(`resizing-${dir}`); saveLayout(); };
+      s.addEventListener('pointermove', move);
+      s.addEventListener('pointerup', up);
+    });
+    s.addEventListener('dblclick', () => { layout[key] = DEFAULT_LAYOUT[key]; applyLayout(); saveLayout(); });
+    return s;
+  }
+  const previewSplit = splitter('x', 'previewW', 240);
+  const panelSplit = splitter('y', 'panelH', 90);
+  const rightSplit = splitter('x', 'rightW', 200);
+  const propsSplit = splitter('y', 'propsH', 90);
+
+  const editorArea = h('div', { class: 'editor-area' }, editorGroup, previewSplit, previewPane);
+  const center = h('div', { class: 'center' }, editorArea, panelSplit, bottom.el);
+  const right = h('div', { class: 'right' }, explorerPane, propsSplit, propsPane);
+  const workbench = h('main', { class: 'workbench' }, center, rightSplit, right);
+
+  function applyLayout() {
+    const shell = root.querySelector<HTMLElement>('.shell')!;
+    shell.style.setProperty('--right-w', `${layout.rightW}px`);
+    shell.style.setProperty('--props-h', `${layout.propsH}px`);
+    shell.style.setProperty('--panel-h', `${layout.panelH}px`);
+    shell.style.setProperty('--preview-w', `${layout.previewW}px`);
+    right.hidden = rightSplit.hidden = !layout.right && !layout.props;
+    explorerPane.hidden = !layout.right;
+    propsPane.hidden = !layout.props;
+    propsSplit.hidden = !(layout.right && layout.props);
+    right.classList.toggle('props-only', !layout.right && layout.props);
+    bottom.el.hidden = panelSplit.hidden = !layout.panel;
+    previewPane.hidden = previewSplit.hidden = !layout.preview;
+    toolbarToggles();
+  }
+  function setLayout(patch: Partial<Layout>) {
+    layout = { ...layout, ...patch };
+    applyLayout();
+    saveLayout();
+  }
+
+  // ---------- status bar ----------
+  const statusText = h('span', { class: 'status-item' }, icon('check'), 'Ready');
+  const problems = h('button', { class: 'status-item btn-link', title: 'Show Error List', onclick: () => show('errors') });
+  const cursorPos = h('button', { class: 'status-item btn-link', title: 'Go to Line (Ctrl+G)', onclick: () => commands.run('edit.goToLine') });
+  const indent = h('span', { class: 'status-item' });
+  const eol = h('span', { class: 'status-item' });
+  const lang = h('span', { class: 'status-item' });
+  const source = h('span', { class: 'status-item' });
+  const status = h('footer', { class: 'statusbar' },
+    statusText, problems, h('span', { class: 'spacer' }), cursorPos, indent, h('span', { class: 'status-item' }, 'UTF-8'), eol, lang, source);
+  function drawStatus() {
+    const m = editor.getModel();
+    const pos = editor.getPosition();
+    const sel = editor.getSelection();
+    const selected = sel && m ? m.getValueInRange(sel).length : 0;
+    cursorPos.hidden = indent.hidden = eol.hidden = lang.hidden = !m;
+    if (m && pos) {
+      cursorPos.textContent = `Ln ${pos.lineNumber}, Col ${pos.column}${selected ? ` (${selected} selected)` : ''}`;
+      indent.textContent = `Spaces: ${m.getOptions().tabSize}`;
+      eol.textContent = m.getEOL() === '\n' ? 'LF' : 'CRLF';
+      lang.textContent = m.getLanguageId();
+    }
+    const { errors, warnings } = markerCounts();
+    problems.replaceChildren(icon('error'), ` ${errors}  `, icon('warning'), ` ${warnings}`);
+    source.replaceChildren(icon(ws.project?.source === 'disk' ? 'folder' : 'cloud'), ws.project?.source === 'disk' ? ' Local folder' : ' Browser');
+  }
+  editor.onDidChangeCursorSelection(drawStatus);
+  const markerSub = monaco.editor.onDidChangeMarkers(drawStatus);
+  let statusTimer: number | undefined;
+  ws.on('status', ({ text, kind }) => {
+    status.dataset.kind = kind;
+    statusText.replaceChildren(icon(kind === 'busy' ? 'loading' : kind === 'error' ? 'error' : kind === 'ok' ? 'pass' : 'check', kind === 'busy' ? 'codicon-modifier-spin' : ''), text);
+    clearTimeout(statusTimer);
+    if (kind !== 'busy') statusTimer = window.setTimeout(() => { status.dataset.kind = ''; statusText.replaceChildren(icon('check'), 'Ready'); }, 4000);
+  });
+
+  // ---------- commands ----------
+  const hasProject = () => !!ws.project;
+  const hasFile = () => !!ws.active;
+  const editorAction = (id: string) => () => { editor.focus(); editor.trigger('menu', id, null); };
+  const target = () => ws.selected ?? ws.active;
+
+  commands.register(
+    { id: 'file.newFile', category: 'File', title: 'New File…', icon: 'new-file', key: 'Alt+N', run: () => newFile() },
+    { id: 'file.newFolder', category: 'File', title: 'New Folder…', icon: 'new-folder', run: () => newFolder() },
+    { id: 'file.newProject', category: 'File', title: 'New Project…', icon: 'add', key: 'Ctrl+Shift+N', run: () => closeProject(true) },
+    { id: 'file.openFolder', category: 'File', title: 'Open Folder…', icon: 'folder-opened', key: 'Ctrl+O', run: openFolder },
+    { id: 'file.importZip', category: 'File', title: 'Import .zip…', icon: 'file-zip', run: importZip },
+    { id: 'file.save', category: 'File', title: 'Save', icon: 'save', key: 'Ctrl+S', enabled: hasFile, run: () => saveActive() },
+    { id: 'file.saveAll', category: 'File', title: 'Save All', icon: 'save-all', key: 'Ctrl+Shift+S', run: async () => { await ws.saveAll(); ws.status('All files saved', 'ok'); } },
+    { id: 'file.revert', category: 'File', title: 'Revert File', icon: 'discard', enabled: hasFile, run: () => ws.active && ws.revert(ws.active) },
+    { id: 'file.download', category: 'File', title: 'Download as .zip', icon: 'cloud-download', run: () => ws.project && downloadZip(ws.project) },
+    { id: 'file.rename', category: 'File', title: 'Rename…', icon: 'edit', enabled: () => !!target(), run: () => target() && rename(target()!) },
+    { id: 'file.delete', category: 'File', title: 'Delete', icon: 'trash', enabled: () => !!target(), run: () => target() && remove(target()!) },
+    { id: 'file.reload', category: 'File', title: 'Reload Folder from Disk', icon: 'refresh', enabled: () => !!ws.project?.handle, run: reload },
+    { id: 'file.closeTab', category: 'File', title: 'Close Tab', icon: 'close', key: 'Alt+W', enabled: hasFile, run: () => ws.active && closeTab(ws.active) },
+    { id: 'file.closeAll', category: 'File', title: 'Close All Tabs', icon: 'close-all', run: () => closeMany([...ws.tabs]) },
+    { id: 'file.closeProject', category: 'File', title: 'Close Project', icon: 'home', run: () => closeProject(false) },
+    { id: 'edit.undo', category: 'Edit', title: 'Undo', icon: 'discard', label: 'Ctrl+Z', enabled: hasFile, run: editorAction('undo') },
+    { id: 'edit.redo', category: 'Edit', title: 'Redo', icon: 'redo', label: 'Ctrl+Y', enabled: hasFile, run: editorAction('redo') },
+    { id: 'edit.cut', category: 'Edit', title: 'Cut', label: 'Ctrl+X', enabled: hasFile, run: editorAction('editor.action.clipboardCutAction') },
+    { id: 'edit.copy', category: 'Edit', title: 'Copy', label: 'Ctrl+C', enabled: hasFile, run: editorAction('editor.action.clipboardCopyAction') },
+    { id: 'edit.paste', category: 'Edit', title: 'Paste', label: 'Ctrl+V', enabled: hasFile, run: async () => { const t = await navigator.clipboard.readText().catch(() => null); if (t != null) { editor.focus(); editor.trigger('menu', 'type', { text: t }); } } },
+    { id: 'edit.find', category: 'Edit', title: 'Find', icon: 'search', label: 'Ctrl+F', enabled: hasFile, run: editorAction('actions.find') },
+    { id: 'edit.replace', category: 'Edit', title: 'Replace', icon: 'replace', label: 'Ctrl+H', enabled: hasFile, run: editorAction('editor.action.startFindReplaceAction') },
+    { id: 'edit.findInFiles', category: 'Edit', title: 'Find in Files…', icon: 'search', key: 'Ctrl+Shift+F', enabled: hasProject, run: findInFiles },
+    { id: 'edit.goToLine', category: 'Edit', title: 'Go to Line…', key: 'Ctrl+G', enabled: hasFile, run: () => openPalette(':', (n) => { editor.setPosition({ lineNumber: n, column: 1 }); editor.revealLineInCenter(n); editor.focus(); }) },
+    { id: 'edit.format', category: 'Edit', title: 'Format Document', icon: 'json', label: 'Shift+Alt+F', enabled: hasFile, run: editorAction('editor.action.formatDocument') },
+    { id: 'edit.comment', category: 'Edit', title: 'Toggle Line Comment', label: 'Ctrl+/', enabled: hasFile, run: editorAction('editor.action.commentLine') },
+    { id: 'edit.rename', category: 'Edit', title: 'Rename Symbol', label: 'F2', enabled: hasFile, run: editorAction('editor.action.rename') },
+    { id: 'edit.definition', category: 'Edit', title: 'Go to Definition', label: 'F12', enabled: hasFile, run: editorAction('editor.action.revealDefinition') },
+    { id: 'view.palette', category: 'View', title: 'Command Palette…', icon: 'symbol-event', key: 'Ctrl+Shift+P', run: () => openPalette('>') },
+    { id: 'view.paletteF1', title: 'Command Palette', key: 'F1', run: () => openPalette('>') },
+    { id: 'view.quickOpen', category: 'View', title: 'Go to File…', icon: 'go-to-file', key: 'Ctrl+P', enabled: hasProject, run: () => openPalette('') },
+    { id: 'view.explorer', category: 'View', title: 'Solution Explorer', icon: 'list-tree', key: 'Ctrl+Alt+L', run: () => { setLayout({ right: true }); explorer.focusTree(); } },
+    { id: 'view.searchExplorer', title: 'Search Solution Explorer', key: 'Ctrl+;', run: () => { setLayout({ right: true }); explorer.focusSearch(); } },
+    { id: 'view.properties', category: 'View', title: 'Properties Window', icon: 'settings', key: 'F4', run: () => setLayout({ props: !layout.props }) },
+    { id: 'view.errors', category: 'View', title: 'Error List', icon: 'error', key: 'Ctrl+Shift+M', run: () => show('errors') },
+    { id: 'view.output', category: 'View', title: 'Output', icon: 'output', key: 'Ctrl+Shift+U', run: () => show('output') },
+    { id: 'view.console', category: 'View', title: 'Console', icon: 'terminal', key: 'Ctrl+`', run: () => show('console') },
+    { id: 'view.togglePanel', category: 'View', title: 'Toggle Bottom Panel', icon: 'layout-panel', key: 'Ctrl+J', run: () => setLayout({ panel: !layout.panel }) },
+    { id: 'view.preview', category: 'View', title: 'Toggle Preview', icon: 'open-preview', key: 'Ctrl+Shift+V', run: () => (layout.preview || currentUrl ? setLayout({ preview: !layout.preview }) : runApp()) },
+    { id: 'view.wordWrap', category: 'View', title: 'Toggle Word Wrap', icon: 'word-wrap', key: 'Alt+Z', run: () => updateSettings({ wordWrap: !settings.wordWrap }) },
+    { id: 'view.minimap', category: 'View', title: 'Toggle Minimap', icon: 'map', run: () => updateSettings({ minimap: !settings.minimap }) },
+    { id: 'view.zoomIn', category: 'View', title: 'Zoom In', icon: 'zoom-in', key: 'Ctrl+=', run: () => updateSettings({ fontSize: Math.min(32, settings.fontSize + 1) }) },
+    { id: 'view.zoomOut', category: 'View', title: 'Zoom Out', icon: 'zoom-out', key: 'Ctrl+-', run: () => updateSettings({ fontSize: Math.max(9, settings.fontSize - 1) }) },
+    { id: 'view.zoomReset', category: 'View', title: 'Reset Zoom', key: 'Ctrl+0', run: () => updateSettings({ fontSize: 14 }) },
+    { id: 'view.theme', category: 'View', title: 'Toggle Light/Dark Theme', icon: 'color-mode', run: () => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' }) },
+    { id: 'build.run', category: 'Debug', title: 'Start', icon: 'play', key: 'F5', enabled: hasProject, run: () => runApp() },
+    { id: 'build.runExternal', category: 'Debug', title: 'Start in New Browser Tab', icon: 'link-external', key: 'Ctrl+F5', enabled: hasProject, run: () => runApp(true) },
+    { id: 'build.stop', category: 'Debug', title: 'Stop', icon: 'debug-stop', key: 'Shift+F5', run: () => { iframe.src = 'about:blank'; currentUrl = null; previewUrl.textContent = 'Not running'; setLayout({ preview: false }); ws.status('Stopped'); } },
+    { id: 'build.clearConsole', category: 'Debug', title: 'Clear Console', icon: 'clear-all', run: consoleClear },
+    { id: 'tools.settings', category: 'Tools', title: 'Options…', icon: 'settings-gear', key: 'Ctrl+,', run: openSettings },
+    { id: 'tools.shortcuts', category: 'Help', title: 'Keyboard Shortcuts', icon: 'keyboard', run: openShortcuts },
+    { id: 'tools.resetLayout', category: 'Window', title: 'Reset Window Layout', icon: 'layout', run: () => setLayout({ ...DEFAULT_LAYOUT }) },
+    { id: 'help.about', category: 'Help', title: 'About Nimbus Studio', icon: 'info', run: about },
+  );
+
+  async function saveActive() {
+    const path = ws.active;
+    if (!path) return;
+    try {
+      if (settings.formatOnSave) await editor.getAction('editor.action.formatDocument')?.run();
+      await ws.save(path);
+      ws.status(`Saved ${basename(path)}`, 'ok');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  async function closeProject(newProject: boolean) {
+    if (ws.dirtyFiles.length) {
+      const r = await confirm('Unsaved changes', `${ws.dirtyFiles.length} file(s) have unsaved changes.`, ['Save All', "Don't Save", 'Cancel']);
+      if (r === 'Save All') await ws.saveAll();
+      else if (r !== "Don't Save") return;
+    }
+    hooks.onCloseProject();
+    if (newProject) setTimeout(() => document.querySelector<HTMLButtonElement>('.start-action')?.click());
+  }
+  async function openFolder() {
+    try {
+      const r = await pickFolder();
+      if (r) hooks.onOpen(r.project);
+    } catch (e) { toast((e as Error).message, 'error'); }
+  }
+  async function importZip() {
+    try {
+      const r = await pickZip();
+      if (r) hooks.onOpen(r.project);
+    } catch (e) { toast((e as Error).message, 'error'); }
+  }
+  function reveal(path: string) {
+    for (let d = path.split('/').slice(0, -1), i = 1; i <= d.length; i++) ws.expanded.add(d.slice(0, i).join('/'));
+    setLayout({ right: true });
+    ws.select(path);
+  }
+
+  // ---------- menus ----------
+  const MENUS: [string, (string | '-')[]][] = [
+    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', '-', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
+    ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
+    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.preview', 'view.togglePanel', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
+    ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.download']],
+    ['Debug', ['build.run', 'build.runExternal', 'build.stop', '-', 'build.clearConsole']],
+    ['Tools', ['view.palette', 'tools.settings']],
+    ['Window', ['tools.resetLayout', 'file.closeAll']],
+    ['Help', ['tools.shortcuts', 'help.about']],
+  ];
+  const menubar = h('nav', { class: 'menubar', role: 'menubar' });
+  let openMenu: HTMLElement | null = null;
+  function closeMenus() { openMenu?.querySelector('.menu-dropdown')?.remove(); openMenu?.classList.remove('open'); openMenu = null; }
+  function openMenuAt(el: HTMLElement, items: (string | '-')[]) {
+    closeMenus();
+    openMenu = el;
+    el.classList.add('open');
+    const dd = h('div', { class: 'menu-dropdown', role: 'menu' });
+    for (const id of items) {
+      if (id === '-') { dd.append(h('div', { class: 'menu-sep' })); continue; }
+      const c = commands.get(id)!;
+      const disabled = c.enabled ? !c.enabled() : false;
+      const checked = id === 'view.wordWrap' ? settings.wordWrap : id === 'view.minimap' ? settings.minimap : id === 'view.properties' ? layout.props : null;
+      dd.append(h('button', { class: 'menu-item', role: 'menuitem', disabled, onclick: () => { closeMenus(); commands.run(id); } },
+        h('span', { class: 'menu-icon' }, checked ? icon('check') : c.icon ? icon(c.icon) : null),
+        h('span', { class: 'menu-label' }, c.title), h('span', { class: 'menu-key' }, commands.shortcutText(c))));
+    }
+    el.append(dd);
+  }
+  for (const [name, items] of MENUS) {
+    const m = h('div', { class: 'menu' });
+    const b = h('button', { class: 'menu-btn', role: 'menuitem', 'aria-haspopup': 'true' }, name);
+    b.addEventListener('mousedown', (e) => { e.preventDefault(); openMenu === m ? closeMenus() : openMenuAt(m, items); });
+    b.addEventListener('mouseenter', () => { if (openMenu && openMenu !== m) openMenuAt(m, items); });
+    m.append(b);
+    menubar.append(m);
+  }
+  window.addEventListener('mousedown', (e) => { if (openMenu && !openMenu.contains(e.target as Node)) closeMenus(); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openMenu) closeMenus(); });
+
+  // ---------- toolbar ----------
+  const tbtn = (id: string, extra = '') => {
+    const c = commands.get(id)!;
+    const sc = commands.shortcutText(c);
+    return h('button', { class: `icon-btn ${extra}`, title: `${c.title.replace('…', '')}${sc ? ` (${sc})` : ''}`, 'aria-label': c.title, dataset: { cmd: id }, onclick: () => commands.run(id) }, icon(c.icon ?? 'circle'));
+  };
+  const runBtn = h('button', { class: 'run-btn', title: 'Start (F5)', onclick: () => commands.run('build.run') }, icon('play'), h('span', {}, 'Run'));
+  const toggles = { panel: tbtn('view.togglePanel', 'toggle'), preview: tbtn('view.preview', 'toggle'), explorer: tbtn('view.explorer', 'toggle') };
+  function toolbarToggles() {
+    toggles.panel.classList.toggle('on', layout.panel);
+    toggles.preview.classList.toggle('on', layout.preview);
+    toggles.explorer.classList.toggle('on', layout.right);
+  }
+  toggles.explorer.onclick = () => setLayout({ right: !layout.right });
+  const toolbar = h('div', { class: 'toolbar' },
+    tbtn('file.newFile'), tbtn('file.openFolder'), tbtn('file.save'), tbtn('file.saveAll'), h('span', { class: 'tb-sep' }),
+    tbtn('edit.undo'), tbtn('edit.redo'), h('span', { class: 'tb-sep' }),
+    runBtn, tbtn('build.runExternal'), tbtn('build.stop'), h('span', { class: 'tb-sep' }),
+    tbtn('edit.findInFiles'), tbtn('edit.format'), h('span', { class: 'spacer' }),
+    toggles.explorer, toggles.panel, toggles.preview, tbtn('view.theme'), tbtn('tools.settings'));
+  function updateToolbar() {
+    for (const b of toolbar.querySelectorAll<HTMLButtonElement>('[data-cmd]')) {
+      const c = commands.get(b.dataset.cmd!);
+      b.disabled = !!c?.enabled && !c.enabled();
+    }
+  }
+
+  const search = h('button', { class: 'title-search', onclick: () => openPalette('') }, icon('search'), h('span', {}, ws.project?.name ?? 'Search'), h('kbd', {}, commands.isMac ? '⌘P' : 'Ctrl+P'));
+  const titlebar = h('header', { class: 'titlebar' },
+    h('div', { class: 'title-logo', title: 'Nimbus Studio', onclick: () => commands.run('file.closeProject') }, logo()),
+    menubar, search, h('span', { class: 'spacer' }),
+    h('span', { class: 'title-project' }, icon(ws.project?.source === 'disk' ? 'root-folder' : 'project'), ws.project?.name ?? ''));
+
+  root.append(h('div', { class: 'shell' }, titlebar, toolbar, workbench, status));
+  applyLayout();
+
+  // ---------- extra dialogs ----------
+  function findInFiles() {
+    const input = h('input', { class: 'input', placeholder: 'Search text in all files', spellcheck: 'false' });
+    const caseBtn = h('button', { class: 'chip', title: 'Match case' }, 'Aa');
+    const regexBtn = h('button', { class: 'chip', title: 'Use regular expression' }, '.*');
+    const results = h('div', { class: 'find-results' });
+    let matchCase = false, regex = false;
+    caseBtn.onclick = () => { matchCase = !matchCase; caseBtn.classList.toggle('on', matchCase); run(); };
+    regexBtn.onclick = () => { regex = !regex; regexBtn.classList.toggle('on', regex); run(); };
+    const run = debounce(() => {
+      clear(results);
+      const q = input.value;
+      if (!q) return;
+      let total = 0, filesHit = 0;
+      for (const path of ws.files) {
+        const m = ws.model(path);
+        if (!m) continue;
+        let found: monaco.editor.FindMatch[];
+        try { found = m.findMatches(q, false, regex, matchCase, null, false, 500); } catch { results.replaceChildren(h('div', { class: 'dialog-error' }, 'Invalid regular expression')); return; }
+        if (!found.length) continue;
+        filesHit++;
+        total += found.length;
+        results.append(h('div', { class: 'find-file' }, icon(...(fileIcon(path) as [string, string])), path, h('span', { class: 'badge' }, String(found.length))));
+        for (const f of found.slice(0, 50)) {
+          const line = m.getLineContent(f.range.startLineNumber);
+          const s = f.range.startColumn - 1, e = f.range.startLineNumber === f.range.endLineNumber ? f.range.endColumn - 1 : line.length;
+          const from = Math.max(0, s - 40);
+          results.append(h('button', { class: 'find-hit', onclick: () => { dispose(); ws.openFile(path); editor.setSelection(f.range); editor.revealRangeInCenter(f.range); editor.focus(); } },
+            h('span', { class: 'muted' }, String(f.range.startLineNumber)),
+            h('span', { class: 'mono' }, (from ? '…' : '') + line.slice(from, s).trimStart(), h('mark', {}, line.slice(s, e)), line.slice(e, e + 80))));
+        }
+      }
+      results.prepend(h('div', { class: 'muted small' }, total ? `${total} result${total === 1 ? '' : 's'} in ${filesHit} file${filesHit === 1 ? '' : 's'}` : 'No results'));
+    }, 150);
+    input.addEventListener('input', run);
+    const dispose = showPanel('Find in Files', h('div', { class: 'find' }, h('div', { class: 'find-bar' }, input, caseBtn, regexBtn), results), true);
+    const sel = editor.getModel() && editor.getSelection() ? editor.getModel()!.getValueInRange(editor.getSelection()!) : '';
+    if (sel && !sel.includes('\n')) { input.value = sel; run(); }
+    requestAnimationFrame(() => input.select());
+  }
+
+  function openSettings() {
+    const row = (label: string, ctl: HTMLElement, help = '') => h('label', { class: 'setting' }, h('span', {}, h('span', { class: 'setting-name' }, label), help ? h('span', { class: 'muted small' }, help) : null), ctl);
+    const check = (k: 'wordWrap' | 'minimap' | 'autoSave' | 'formatOnSave' | 'saveBeforeRun') => h('input', { type: 'checkbox', checked: settings[k], onchange: (e: Event) => updateSettings({ [k]: (e.target as HTMLInputElement).checked }) });
+    const select = (k: 'theme' | 'tabSize' | 'fontSize', opts: [string, string][]) => {
+      const s = h('select', { class: 'input', onchange: () => updateSettings({ [k]: k === 'theme' ? s.value : Number(s.value) } as any) }, opts.map(([v, l]) => h('option', { value: v, selected: String(settings[k]) === v }, l)));
+      return s;
+    };
+    showPanel('Options', h('div', { class: 'settings' },
+      row('Color theme', select('theme', [['dark', 'Dark'], ['light', 'Light']])),
+      row('Font size', select('fontSize', [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24].map((n) => [String(n), `${n}px`]))),
+      row('Tab size', select('tabSize', [['2', '2 spaces'], ['4', '4 spaces'], ['8', '8 spaces']])),
+      row('Word wrap', check('wordWrap')),
+      row('Minimap', check('minimap')),
+      row('Auto save', check('autoSave'), 'Save files shortly after you stop typing'),
+      row('Format on save', check('formatOnSave')),
+      row('Save all files before running', check('saveBeforeRun'), 'When off, unsaved editor contents are still used for the run'),
+    ));
+  }
+
+  function openShortcuts() {
+    const cats = new Map<string, commands.Command[]>();
+    for (const c of commands.all()) if ((c.key || c.label) && c.category) (cats.get(c.category) ?? cats.set(c.category, []).get(c.category)!).push(c);
+    showPanel('Keyboard Shortcuts', h('div', { class: 'shortcuts' },
+      [...cats].map(([cat, list]) => h('div', {}, h('h3', {}, cat), list.map((c) => h('div', { class: 'shortcut' }, h('span', {}, c.title), h('kbd', {}, commands.shortcutText(c))))))), true);
+  }
+
+  function about() {
+    showPanel('About Nimbus Studio', h('div', { class: 'about' },
+      h('div', { class: 'brand' }, logo(), h('strong', {}, 'Nimbus Studio 0.1')),
+      h('p', {}, 'A client-side IDE: Monaco editor with IntelliSense for TypeScript, JavaScript, HTML, CSS and JSON; a live preview served by a Service Worker; local folder editing via the File System Access API; and projects stored in IndexedDB.'),
+      h('p', { class: 'muted' }, 'Your code never leaves your browser.')));
+  }
+
+  // ---------- settings + events ----------
+  function applySettings() {
+    document.documentElement.dataset.theme = settings.theme;
+    monaco.editor.setTheme(settings.theme === 'light' ? 'nimbus-light' : 'nimbus-dark');
+    editor.updateOptions({ fontSize: settings.fontSize, minimap: { enabled: settings.minimap }, wordWrap: settings.wordWrap ? 'on' : 'off' });
+    for (const m of ws.models.values()) m.updateOptions({ tabSize: settings.tabSize });
+    drawStatus();
+  }
+  const offSettings = onSettings(applySettings);
+  applySettings();
+
+  const offs = [
+    ws.on('tabs', () => { drawTabs(); updateToolbar(); }),
+    ws.on('active', () => { syncEditor(); drawTabs(); updateToolbar(); }),
+    ws.on('dirty', debounce(() => { drawTabs(); }, 50)),
+    ws.on('select', updateToolbar),
+    ws.on('tree', () => { drawWelcome(); }),
+  ];
+
+  drawWelcome();
+  explorer.draw();
+  properties.draw();
+  syncEditor();
+  drawTabs();
+  updateToolbar();
+  log(`Opened project "${ws.project?.name}" (${ws.files.length} files, ${ws.project?.source === 'disk' ? 'local folder' : 'browser storage'}).`);
+
+  return {
+    dispose() {
+      offs.forEach((f) => f());
+      markerSub.dispose();
+      ws.resetListeners();
+      offSettings();
+      editor.dispose();
+      clear(root);
+    },
+  };
+}

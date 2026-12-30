@@ -1,0 +1,23 @@
+{
+  "name": "nimbus-studio",
+  "version": "0.1.0",
+  "description": "A fast, fully client-side IDE for the web: Monaco editor, project templates, live preview, local folders, and zero backend.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@vscode/codicons": "^0.0.46-24",
+    "idb-keyval": "^6.3.0",
+    "jszip": "^3.10.2",
+    "monaco-editor": "^0.58.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

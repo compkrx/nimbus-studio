@@ -185,10 +185,10 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       ws.status('Running', 'ok');
       if (external && ext) { ext.location.href = url; return; }
       currentUrl = url;
-      previewUrl.textContent = url.replace(/^.*\/preview\/[^/]+\//, '/').replace(/\?v=\d+$/, '');
+      previewUrl.textContent = url.startsWith('blob:') ? `/${ws.files.includes('index.html') ? 'index.html' : '__nimbus_run__.html'} (blob)` : url.replace(/^.*\/preview\/[^/]+\//, '/').replace(/\?v=\d+$/, '');
       iframe.src = url;
       setLayout({ preview: true });
-      if (previewUrl.textContent === '/__nimbus_run__.html') show('console');
+      if (previewUrl.textContent.startsWith('/__nimbus_run__.html')) show('console');
     } catch (e) {
       ext?.close();
       log(String((e as Error).stack ?? e), 'error');

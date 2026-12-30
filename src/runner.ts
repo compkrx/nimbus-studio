@@ -53,6 +53,67 @@ function entryPoint() {
   return script ? { script } : null;
 }
 
+const RUNNER_PAGE = '__nimbus_run__.html';
+let warnedFallback = false;
+let blobUrls: string[] = [];
+
+const isScriptPath = (p: string) => /\.(m?js|jsx|tsx?|mts)$/i.test(p);
+
+function resolveRef(from: string, spec: string, files: Record<string, string>) {
+  if (/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(spec)) return null; // absolute URL or fragment
+  const clean = spec.split(/[?#]/)[0];
+  const parts = spec.startsWith('/') ? [] : from.split('/').slice(0, -1);
+  for (const seg of clean.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') parts.pop();
+    else parts.push(decodeURIComponent(seg));
+  }
+  const p = parts.join('/');
+  for (const c of [p, `${p}.ts`, `${p}.tsx`, `${p}.js`, `${p}.mjs`, `${p}/index.ts`, `${p}/index.js`]) if (c in files) return c;
+  return null;
+}
+
+/** Fallback when Service Workers are blocked: every file becomes a blob URL and references are rewritten. */
+function blobBuild(outputs: Record<string, string>, page: string) {
+  blobUrls.forEach((u) => URL.revokeObjectURL(u));
+  blobUrls = [];
+  const urls = new Map<string, string>();
+  const visiting = new Set<string>();
+  const urlFor = (path: string): string | null => {
+    const done = urls.get(path);
+    if (done) return done;
+    if (visiting.has(path)) return null; // import cycle: leave as is
+    visiting.add(path);
+    let content = outputs[path];
+    if (isScriptPath(path)) {
+      content = content.replace(/(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"\n]+)\2/g, (m, pre, q, spec) => {
+        const r = resolveRef(path, spec, outputs);
+        const u = r && urlFor(r);
+        return u ? pre + q + u + q : m;
+      });
+    } else if (/\.css$/i.test(path)) {
+      content = content.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (m, q, spec) => {
+        const r = resolveRef(path, spec, outputs);
+        const u = r && urlFor(r);
+        return u ? `url(${q}${u}${q})` : m;
+      });
+    } else if (/\.html?$/i.test(path)) {
+      content = content.replace(/\b(src|href)=(["'])([^"']+)\2/gi, (m, attr, q, spec) => {
+        const r = resolveRef(path, spec, outputs);
+        if (!r || /\.html?$/i.test(r)) return m;
+        const u = urlFor(r);
+        return u ? `${attr}=${q}${u}${q}` : m;
+      });
+    }
+    const u = URL.createObjectURL(new Blob([content], { type: mimeOf(path) }));
+    blobUrls.push(u);
+    urls.set(path, u);
+    visiting.delete(path);
+    return u;
+  };
+  return urlFor(page)!;
+}
+
 export async function build(): Promise<string | null> {
   const p = ws.project;
   if (!p) return null;
@@ -64,15 +125,8 @@ export async function build(): Promise<string | null> {
     log('Nothing to run. Add an index.html or a .js/.ts file.', 'error');
     return null;
   }
-  const reg = await ensureWorker().catch((e) => { log(`Preview server failed to start: ${e.message}`, 'error'); return null; });
-  if (!reg) {
-    log('Live preview needs Service Workers (a secure context: https or localhost).', 'error');
-    return null;
-  }
-  const root = new URL(`${p.id}/`, previewRoot);
-  const cache = await caches.open(CACHE);
-  for (const req of await cache.keys()) if (req.url.startsWith(root.href)) await cache.delete(req);
-
+  // 1. compile everything
+  const outputs: Record<string, string> = {};
   let compiled = 0;
   for (const path of ws.files) {
     const model = ws.model(path);
@@ -86,15 +140,32 @@ export async function build(): Promise<string | null> {
     } catch (e) {
       log(`${path}: failed to compile (${(e as Error).message})`, 'error');
     }
-    if (ext === 'html' || ext === 'htm') content = inject(content);
-    await cache.put(new URL(encodeURI(path), root).href, new Response(content, { headers: { 'Content-Type': mimeOf(path), 'Cache-Control': 'no-store' } }));
+    outputs[path] = content;
   }
   let page = entry.html;
   if (!page) {
-    page = '__nimbus_run__.html';
-    const src = encodeURI(entry.script!);
-    const html = inject(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${entry.script}</title><style>body{font:14px system-ui;color:#999;padding:24px}</style></head><body><p>Running <b>${entry.script}</b>. Output is in the Console panel.</p><script type="module" src="${src}"></script></body></html>`);
-    await cache.put(new URL(page, root).href, new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+    page = RUNNER_PAGE;
+    outputs[page] = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${entry.script}</title><style>body{font:14px system-ui;color:#999;padding:24px}</style></head><body><p>Running <b>${entry.script}</b>. Output is in the Console panel.</p><script type="module" src="${encodeURI(entry.script!)}"></script></body></html>`;
+  }
+  for (const path of Object.keys(outputs)) if (/\.html?$/i.test(path)) outputs[path] = inject(outputs[path]);
+
+  // 2. serve: Service Worker if available, otherwise self-contained blob URLs
+  let url: string;
+  const reg = await ensureWorker().catch(() => null);
+  if (reg) {
+    const root = new URL(`${p.id}/`, previewRoot);
+    const cache = await caches.open(CACHE);
+    for (const req of await cache.keys()) if (req.url.startsWith(root.href)) await cache.delete(req);
+    for (const [path, content] of Object.entries(outputs)) {
+      await cache.put(new URL(encodeURI(path), root).href, new Response(content, { headers: { 'Content-Type': mimeOf(path), 'Cache-Control': 'no-store' } }));
+    }
+    url = new URL(encodeURI(page), root).href + `?v=${Date.now()}`;
+  } else {
+    if (!warnedFallback) {
+      log('Service Workers are unavailable in this browser, so the preview is using blob URLs. Imports, scripts and stylesheets work; fetch() of project files and links between pages will not.', 'warn');
+      warnedFallback = true;
+    }
+    url = blobBuild(outputs, page);
   }
 
   const { errors, warnings } = markerCounts();
@@ -102,6 +173,6 @@ export async function build(): Promise<string | null> {
   if (compiled) log(`Compiled ${compiled} TypeScript/JSX file(s).`);
   if (errors) log(`${errors} error(s) in the Error List. Running anyway; the app may not behave as expected.`, 'warn');
   log(`========== Build: succeeded, ${errors} error(s), ${warnings} warning(s) — ${ms} ms ==========`, errors ? 'warn' : 'ok');
-  consoleWrite('system', `Started ${page === '__nimbus_run__.html' ? entry.script : page}  (${new Date().toLocaleTimeString()})`);
-  return new URL(encodeURI(page), root).href + `?v=${Date.now()}`;
+  consoleWrite('system', `Started ${page === RUNNER_PAGE ? entry.script : page}  (${new Date().toLocaleTimeString()})`);
+  return url;
 }

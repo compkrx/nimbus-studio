@@ -1,5 +1,5 @@
 export interface Settings {
-  theme: 'dark' | 'light';
+  theme: string;
   fontSize: number;
   tabSize: number;
   wordWrap: boolean;
@@ -8,6 +8,12 @@ export interface Settings {
   formatOnSave: boolean;
   saveBeforeRun: boolean;
   liveReload: boolean;
+  stickyScroll: boolean;
+  bracketColors: boolean;
+  ligatures: boolean;
+  smoothCaret: boolean;
+  linkedEditing: boolean;
+  inlayHints: boolean;
 }
 
 const KEY = 'nimbus:settings';
@@ -21,6 +27,12 @@ const DEFAULTS: Settings = {
   formatOnSave: false,
   saveBeforeRun: true,
   liveReload: true,
+  stickyScroll: true,
+  bracketColors: true,
+  ligatures: true,
+  smoothCaret: true,
+  linkedEditing: true,
+  inlayHints: false,
 };
 
 let stored: Partial<Settings> = {};

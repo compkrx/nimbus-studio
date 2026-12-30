@@ -19,7 +19,7 @@ const webHtml = (title: string, script: string, module = false) => `<!DOCTYPE ht
 <body>
   <main class="card">
     <h1>${title}</h1>
-    <p>Edit the files in the Solution Explorer, then press <kbd>F5</kbd> to run.</p>
+    <p>Edit the files in the Explorer, then press <kbd>F5</kbd> to run.</p>
     <button id="counter">Clicked 0 times</button>
   </main>
   <script${module ? ' type="module"' : ''} src="${script}"></script>

@@ -27,7 +27,7 @@ function buildTree(): Node {
 }
 
 export function createExplorer() {
-  const filter = h('input', { class: 'input search small', placeholder: 'Search Solution Explorer (Ctrl+;)', spellcheck: 'false' });
+  const filter = h('input', { class: 'input search small', placeholder: 'Filter Explorer (Ctrl+;)', spellcheck: 'false' });
   const tree = h('div', { class: 'tree', role: 'tree', tabindex: 0 });
   const el = h('div', { class: 'pane-body explorer' },
     h('div', { class: 'pane-toolbar' },

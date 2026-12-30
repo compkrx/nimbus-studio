@@ -4,6 +4,7 @@ import { ws } from '../workspace';
 import * as commands from '../commands';
 import { basename, dirname, join } from '../fs';
 import { settings, updateSettings } from '../settings';
+import { THEMES, themeById } from '../themes';
 
 type Line = { text: string; kind?: 'cmd' | 'err' | 'ok' | 'dim' };
 
@@ -207,7 +208,11 @@ export function createTerminal() {
       case 'save': await ws.saveAll(); print({ text: 'All files saved.', kind: 'ok' }); break;
       case 'zip': commands.run('file.download'); break;
       case 'share': commands.run('file.share'); break;
-      case 'theme': updateSettings({ theme: pos[0] === 'light' || pos[0] === 'dark' ? pos[0] : settings.theme === 'dark' ? 'light' : 'dark' }); break;
+      case 'theme': {
+        if (pos[0] && !THEMES.some((t) => t.id === pos[0])) { print({ text: `Themes: ${THEMES.map((t) => t.id).join(', ')}`, kind: 'dim' }); break; }
+        updateSettings({ theme: pos[0] ?? (themeById(settings.theme).kind === 'dark' ? 'modern-light' : 'modern-dark') });
+        break;
+      }
       case 'history': history.forEach((c, i) => emit(`${String(i + 1).padStart(4)}  ${c}`)); break;
       case 'date': emit(new Date().toString()); break;
       case 'whoami': emit('you'); break;

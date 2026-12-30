@@ -2,12 +2,17 @@
 
 A full IDE that runs entirely in the browser. There's no backend, nothing to install, and your code never leaves your machine.
 
-It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution Explorer, Properties, Error List, Output), and every part of it works.
+It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Explorer, Properties, Error List, Output), and every part of it works.
 
 ## Features
 
 | | |
 |---|---|
+| **Familiar workbench** | Activity bar, side bar views (Explorer, Search, Source Control, Outline, Run and Debug, Extensions), editor tabs, a bottom panel and a status bar, with the same shortcuts as desktop editors (`Ctrl+B`, `Ctrl+Shift+E/F/G/D/X`, `Ctrl+K Ctrl+T`) |
+| **Search & replace across files** | Match case, whole word and regex (with `$1` groups), include/exclude globs, a live preview of each replacement, and undoable replace one/file/all |
+| **Outline** | Symbol tree for the open file: TypeScript/JavaScript via the language service, plus Python, Markdown, CSS and HTML |
+| **8 color themes** | Nimbus Dark/Light, Modern Dark/Light, Monokai Classic, Solarized Dark, Arctic Frost and High Contrast, each restyling the whole UI. Preview live with the arrow keys |
+| **Extensions view** | Switch editor features on or off: sticky scroll, bracket pair colors, inlay hints, auto rename tag, ligatures, smooth caret, live reload, auto save, format on save and more |
 | **Editor** | Monaco (the engine behind VS Code): IntelliSense, go to definition, rename symbol, formatting, sticky scroll, bracket colors, minimap |
 | **Languages** | Full language services for TypeScript, JavaScript, HTML, CSS/SCSS/Less and JSON, plus syntax highlighting for 80+ more |
 | **Run (F5)** | Builds the project and runs it in a live preview. TypeScript is compiled on the fly, and ES modules and extensionless imports resolve, because a Service Worker serves the project like a real web server |
@@ -27,11 +32,11 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Clone from GitHub** | Paste `owner/repo` or any github.com URL, including a subfolder (`/tree/main/docs`), to open a public repository with images included |
 | **Images** | PNG, JPEG, GIF, WebP, AVIF and ICO files are stored, previewed with zoom, served to your app, and round-trip through zip and local folders |
 | **Import / export** | Import a `.zip` or download any project as a `.zip` |
-| **Solution Explorer** | Create, rename, duplicate, delete, drag to move, upload or drop files from your OS, download a file, filter, keyboard navigation |
+| **Explorer** | Create, rename, duplicate, delete, drag to move, upload or drop files from your OS, download a file, filter, keyboard navigation |
 | **Productivity** | Command palette (`Ctrl+Shift+P`), Go to File (`Ctrl+P`), Go to Line (`Ctrl+G`), Find in Files (`Ctrl+Shift+F`), tab drag-reorder, resizable and persisted layout |
 | **Split editor** | `Ctrl+\` or a tab's **Open to the Side** shows a second live view of any file; edits sync instantly |
 | **Zen mode** | `Shift+Alt+Z`: full-screen editor with no chrome |
-| **Mobile** | On phones the Solution Explorer becomes a drawer, the preview goes full screen, and a menu button opens every command |
+| **Mobile** | On phones the Explorer becomes a drawer, the preview goes full screen, and a menu button opens every command |
 | **Preview** | Responsive device sizes (full, tablet, phone), open in a new tab, reload |
 | **Fast start, offline** | The start window loads ~40 KB gzipped; the editor (~1 MB) is fetched in the background. After the first visit the app works offline, and it's installable as an app |
 | **Settings** | Dark and light themes, font size, tab size, word wrap, minimap, auto save, format on save |

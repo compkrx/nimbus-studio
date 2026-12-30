@@ -17,18 +17,23 @@ import { createExplorer, newFile, newFolder, rename, remove, reload, uploadFiles
 import { createBottomPanel, createProperties, consoleWrite, consoleClear, markerCounts, log, type PanelTab } from './panels';
 import { openPalette } from './palette';
 import { createScm } from './scm';
+import { createSearch } from './search';
+import { createOutline } from './outline';
+import { createExtensions } from './extensions';
+import { THEMES, themeById, applyThemeVars, monacoThemeName } from '../themes';
 import { confirm, toast, contextMenu, showPanel, prompt } from './dialog';
 import { logo, openGitHubDialog, type OpenFn } from './start';
 
-interface Layout { right: boolean; props: boolean; panel: boolean; preview: boolean; rightW: number; propsH: number; panelH: number; previewW: number }
-const LAYOUT_KEY = 'nimbus:layout';
-const DEFAULT_LAYOUT: Layout = { right: true, props: true, panel: true, preview: false, rightW: 300, propsH: 220, panelH: 220, previewW: 480 };
+type ViewId = 'explorer' | 'search' | 'scm' | 'outline' | 'run' | 'extensions';
+interface Layout { side: boolean; view: ViewId; sideW: number; props: boolean; panel: boolean; preview: boolean; rightW: number; panelH: number; previewW: number }
+const LAYOUT_KEY = 'nimbus:layout2'; // v2: activity bar + side bar layout
+const DEFAULT_LAYOUT: Layout = { side: true, view: 'explorer', sideW: 270, props: false, panel: true, preview: false, rightW: 280, panelH: 220, previewW: 480 };
 
 export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => void; onOpen: OpenFn }) {
   clear(root);
   const mobileQuery = matchMedia('(max-width: 800px)');
   let layout: Layout = { ...DEFAULT_LAYOUT, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'), preview: false };
-  if (mobileQuery.matches) layout = { ...layout, right: false, props: false, panel: false };
+  if (mobileQuery.matches) layout = { ...layout, side: false, props: false, panel: false };
   const saveLayout = debounce(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)), 200);
 
   // ---------- editor ----------
@@ -45,7 +50,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const editorGroup = h('div', { class: 'editor-group' }, tabStrip, breadcrumbs, editorHost, imageView, welcome, diffView);
   const editor = monaco.editor.create(editorHost, {
     model: null,
-    theme: settings.theme === 'light' ? 'nimbus-light' : 'nimbus-dark',
+    theme: monacoThemeName(settings.theme),
     automaticLayout: true,
     fontSize: settings.fontSize,
     fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas, 'SF Mono', monospace",
@@ -62,6 +67,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     scrollBeyondLastLine: false,
     'semanticHighlighting.enabled': true,
   } as monaco.editor.IStandaloneEditorConstructionOptions);
+  // Chords that Monaco would otherwise swallow while the editor has focus.
+  editor.addAction({ id: 'nimbus.pickTheme', label: 'Preferences: Color Theme', keybindings: [monaco.KeyMod.chord(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyT)], run: () => { commands.run('view.theme'); } });
   const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
   let shownPath: string | null = null;
 
@@ -226,7 +233,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
           { label: 'Close All', run: () => closeMany([...ws.tabs]) },
           { separator: true },
           { label: 'Copy Path', icon: 'copy', run: () => navigator.clipboard.writeText(path) },
-          { label: 'Reveal in Solution Explorer', icon: 'list-tree', run: () => reveal(path) },
+          { label: 'Reveal in Explorer', icon: 'list-tree', run: () => reveal(path) },
           { label: 'Open to the Side', icon: 'split-horizontal', run: () => openSplit(path) },
           { label: 'Rename…', icon: 'edit', run: () => rename(path) },
           { separator: true },
@@ -422,30 +429,115 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     return h('div', { class: 'pane-head' }, h('span', { class: 'pane-title' }, icon(ic), title),
       h('div', { class: 'pane-actions' }, h('button', { class: 'icon-btn', title: `Hide ${title}`, onclick: close }, icon('close'))));
   }
-  // Solution Explorer and Source Control share the top-right pane as tabs.
-  const scmBadge = h('span', { class: 'badge', hidden: true });
+  // ---------- activity bar + side bar ----------
+  const scmBadge = h('span', { class: 'activity-badge', hidden: true });
   const scm = createScm({
     openDiff: (path, original, label, actions) => openDiff(path, original, label, actions),
     onCount: (n) => { scmBadge.textContent = String(n); scmBadge.hidden = !n; scmStatus.replaceChildren(icon('source-control'), n ? ` ${n}` : ''); scmStatus.title = n ? `${n} uncommitted change(s)` : 'Source Control: no changes'; },
   });
-  const explorerTab = h('button', { class: 'pane-tab active', onclick: () => setRightView('explorer') }, icon('list-tree'), 'Solution Explorer');
-  const scmTab = h('button', { class: 'pane-tab', onclick: () => setRightView('scm') }, icon('source-control'), 'Source Control', scmBadge);
-  function setRightView(v: 'explorer' | 'scm') {
-    explorerTab.classList.toggle('active', v === 'explorer');
-    scmTab.classList.toggle('active', v === 'scm');
-    explorer.el.hidden = v !== 'explorer';
-    scm.el.hidden = v !== 'scm';
-    if (v === 'scm') { void scm.refresh(); scm.focus(); }
+  const searchView = createSearch((path, range) => {
+    ws.openFile(path);
+    editor.setSelection(range);
+    editor.revealRangeInCenterIfOutsideViewport(range);
+    editor.focus();
+  });
+  const outline = createOutline((offset) => {
+    const m = editor.getModel();
+    if (!m) return;
+    const pos = m.getPositionAt(offset);
+    editor.setPosition(pos);
+    editor.revealPositionInCenter(pos);
+    editor.focus();
+  });
+  const extensions = createExtensions(() => pickTheme());
+
+  // Run and Debug view
+  const runEntry = h('div', { class: 'run-entry' });
+  const runCheck = (k: 'liveReload' | 'saveBeforeRun' | 'autoSave', label: string) => {
+    const box = h('input', { type: 'checkbox', checked: settings[k], onchange: () => updateSettings({ [k]: box.checked }) });
+    offRunChecks.push(onSettings(() => { box.checked = settings[k]; }));
+    return h('label', { class: 'run-check' }, box, label);
+  };
+  const offRunChecks: (() => void)[] = [];
+  const runView = h('div', { class: 'pane-body runview' },
+    h('button', { class: 'btn primary run-big', onclick: () => commands.run('build.run') }, icon('play'), ' Run and Preview'),
+    h('div', { class: 'run-actions' },
+      h('button', { class: 'btn small', onclick: () => commands.run('build.runExternal') }, icon('link-external'), ' New Tab'),
+      h('button', { class: 'btn small', onclick: () => commands.run('build.stop') }, icon('debug-stop'), ' Stop'),
+      h('button', { class: 'btn small', onclick: () => commands.run('view.console') }, icon('terminal'), ' Console')),
+    h('div', { class: 'run-section' }, 'Entry point'), runEntry,
+    h('div', { class: 'run-section' }, 'Options'),
+    runCheck('liveReload', 'Live reload on save'), runCheck('autoSave', 'Auto save'), runCheck('saveBeforeRun', 'Save all before running'),
+    h('div', { class: 'run-section' }, 'Shortcuts'),
+    h('div', { class: 'run-keys' },
+      h('span', {}, 'Run'), h('kbd', {}, 'F5'), h('span', {}, 'Stop'), h('kbd', {}, 'Shift+F5'),
+      h('span', {}, 'Console'), h('kbd', {}, 'Ctrl+Shift+Y'), h('span', {}, 'Terminal'), h('kbd', {}, 'Ctrl+`')));
+  function drawRunView() {
+    const py = pythonEntry();
+    const html = ws.files.find((f) => f === 'index.html') ?? ws.files.find((f) => /\.html?$/i.test(f));
+    const entry = py ?? html ?? ws.files.find((f) => /(^|\/)(main|index)\.(tsx?|jsx?)$/.test(f));
+    runEntry.replaceChildren(entry
+      ? h('button', { class: 'btn-link run-file', onclick: () => ws.openFile(entry) }, icon(...(fileIcon(entry) as [string, string])), entry, h('span', { class: 'muted' }, py ? '  Python' : html ? '  Web page' : '  Script'))
+      : h('span', { class: 'muted' }, 'No index.html, main.py or main.ts found.'));
   }
-  const explorerPane = h('div', { class: 'pane' },
-    h('div', { class: 'pane-head pane-tabs' }, explorerTab, scmTab,
-      h('div', { class: 'pane-actions' }, h('button', { class: 'icon-btn', title: 'Hide', onclick: () => setLayout({ right: false }) }, icon('close')))),
-    explorer.el, scm.el);
-  scm.el.hidden = true;
+
+  const VIEWS: Record<ViewId, { title: string; icon: string; key: string; el: HTMLElement; onShow?: () => void; focus?: () => void }> = {
+    explorer: { title: 'Explorer', icon: 'files', key: 'Ctrl+Shift+E', el: explorer.el, focus: () => explorer.focusTree() },
+    search: { title: 'Search', icon: 'search', key: 'Ctrl+Shift+F', el: searchView.el, focus: () => searchView.focus() },
+    scm: { title: 'Source Control', icon: 'source-control', key: 'Ctrl+Shift+G', el: scm.el, onShow: () => void scm.refresh(), focus: () => scm.focus() },
+    outline: { title: 'Outline', icon: 'symbol-class', key: '', el: outline.el, onShow: () => void outline.refresh(), focus: () => outline.focus() },
+    run: { title: 'Run and Debug', icon: 'debug-alt', key: 'Ctrl+Shift+D', el: runView, onShow: drawRunView },
+    extensions: { title: 'Extensions', icon: 'extensions', key: 'Ctrl+Shift+X', el: extensions.el, onShow: () => extensions.draw(), focus: () => extensions.focus() },
+  };
+  const VIEW_IDS = Object.keys(VIEWS) as ViewId[];
+  const activityButtons = new Map<ViewId, HTMLButtonElement>();
+  for (const id of VIEW_IDS) {
+    const v = VIEWS[id];
+    const b = h('button', { class: 'activity-btn', title: `${v.title}${v.key ? ` (${v.key})` : ''}`, 'aria-label': v.title, onclick: () => toggleView(id) }, icon(v.icon));
+    if (id === 'scm') b.append(scmBadge);
+    activityButtons.set(id, b);
+  }
+  const manageBtn = h('button', { class: 'activity-btn', title: 'Manage', 'aria-label': 'Manage' }, icon('settings-gear'));
+  manageBtn.onclick = () => {
+    const r = manageBtn.getBoundingClientRect();
+    contextMenu(r.right + 4, r.top - 150, [
+      { label: 'Command Palette…', icon: 'symbol-event', run: () => openPalette('>') },
+      { label: 'Settings', icon: 'settings', run: () => commands.run('tools.settings') },
+      { label: 'Extensions', icon: 'extensions', run: () => showView('extensions') },
+      { label: 'Keyboard Shortcuts', icon: 'keyboard', run: () => commands.run('tools.shortcuts') },
+      { label: 'Color Theme', icon: 'symbol-color', run: () => pickTheme() },
+    ]);
+  };
+  const activity = h('nav', { class: 'activitybar', 'aria-label': 'Views' },
+    ...activityButtons.values(), h('span', { class: 'spacer' }),
+    h('button', { class: 'activity-btn', title: 'Home', 'aria-label': 'Home', onclick: () => commands.run('file.closeProject') }, icon('home')),
+    manageBtn);
+  const sideTitle = h('span', { class: 'side-title' });
+  const sidebar = h('aside', { class: 'sidebar' },
+    h('div', { class: 'side-head' }, sideTitle,
+      h('div', { class: 'pane-actions' }, h('button', { class: 'icon-btn', title: 'Hide Side Bar (Ctrl+B)', onclick: () => setLayout({ side: false }) }, icon('close')))),
+    h('div', { class: 'side-body' }, ...VIEW_IDS.map((id) => VIEWS[id].el)));
+  function drawSide() {
+    for (const id of VIEW_IDS) {
+      VIEWS[id].el.hidden = id !== layout.view;
+      activityButtons.get(id)!.classList.toggle('active', layout.side && id === layout.view);
+    }
+    sideTitle.textContent = layout.view === 'explorer' ? `Explorer` : VIEWS[layout.view].title;
+  }
+  function showView(id: ViewId, focus = true) {
+    const changed = !layout.side || layout.view !== id;
+    setLayout({ side: true, view: id });
+    if (changed) VIEWS[id].onShow?.();
+    if (focus) requestAnimationFrame(() => VIEWS[id].focus?.());
+  }
+  function toggleView(id: ViewId) {
+    if (layout.side && layout.view === id) setLayout({ side: false });
+    else showView(id);
+  }
   const propsPane = h('div', { class: 'pane' }, paneHead('Properties', 'settings', () => setLayout({ props: false })), properties.el);
 
   // ---------- splitters ----------
-  function splitter(dir: 'x' | 'y', key: 'rightW' | 'propsH' | 'panelH' | 'previewW', min: number) {
+  function splitter(dir: 'x' | 'y', key: 'rightW' | 'sideW' | 'panelH' | 'previewW', min: number, invert = false) {
     const s = h('div', { class: `splitter ${dir}`, role: 'separator' });
     s.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -454,7 +546,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       const initial = layout[key];
       document.body.classList.add(`resizing-${dir}`);
       const move = (ev: PointerEvent) => {
-        const delta = start - (dir === 'x' ? ev.clientX : ev.clientY);
+        const delta = (start - (dir === 'x' ? ev.clientX : ev.clientY)) * (invert ? -1 : 1);
         const max = (dir === 'x' ? innerWidth : innerHeight) * 0.75;
         layout[key] = Math.round(Math.max(min, Math.min(max, initial + delta)));
         applyLayout();
@@ -469,7 +561,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const previewSplit = splitter('x', 'previewW', 240);
   const panelSplit = splitter('y', 'panelH', 90);
   const rightSplit = splitter('x', 'rightW', 200);
-  const propsSplit = splitter('y', 'propsH', 90);
+  const sideSplit = splitter('x', 'sideW', 170, true);
 
   // ---------- split editor: a second view on the same models, so edits stay in sync ----------
   const splitHost = h('div', { class: 'editor-host' });
@@ -508,20 +600,19 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   const editorArea = h('div', { class: 'editor-area' }, editorGroup, splitDivider, splitGroup, previewSplit, previewPane);
   const center = h('div', { class: 'center' }, editorArea, panelSplit, bottom.el);
-  const right = h('div', { class: 'right' }, explorerPane, propsSplit, propsPane);
-  const workbench = h('main', { class: 'workbench' }, center, rightSplit, right);
+  const right = h('div', { class: 'right' }, propsPane);
+  const workbench = h('main', { class: 'workbench' }, activity, sidebar, sideSplit, center, rightSplit, right);
 
   function applyLayout() {
     const shell = root.querySelector<HTMLElement>('.shell')!;
     shell.style.setProperty('--right-w', `${layout.rightW}px`);
-    shell.style.setProperty('--props-h', `${layout.propsH}px`);
+    shell.style.setProperty('--side-w', `${layout.sideW}px`);
     shell.style.setProperty('--panel-h', `${layout.panelH}px`);
     shell.style.setProperty('--preview-w', `${layout.previewW}px`);
-    right.hidden = rightSplit.hidden = !layout.right && !layout.props;
-    explorerPane.hidden = !layout.right;
-    propsPane.hidden = !layout.props;
-    propsSplit.hidden = !(layout.right && layout.props);
-    right.classList.toggle('props-only', !layout.right && layout.props);
+    sidebar.hidden = sideSplit.hidden = !layout.side;
+    right.hidden = rightSplit.hidden = !layout.props;
+    shell.classList.toggle('side-open', layout.side);
+    drawSide();
     bottom.el.hidden = panelSplit.hidden = !layout.panel;
     previewPane.hidden = previewSplit.hidden = !layout.preview;
     toolbarToggles();
@@ -555,7 +646,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const eol = h('span', { class: 'status-item' });
   const lang = h('button', { class: 'status-item btn-link', title: 'Change Language Mode', onclick: () => pickLanguage() });
   const source = h('span', { class: 'status-item' });
-  const scmStatus = h('button', { class: 'status-item btn-link', title: 'Source Control', onclick: () => { setLayout({ right: true }); setRightView('scm'); } }, icon('source-control'));
+  const scmStatus = h('button', { class: 'status-item btn-link', title: 'Source Control', onclick: () => showView('scm') }, icon('source-control'));
   const status = h('footer', { class: 'statusbar' },
     statusText, scmStatus, problems, h('span', { class: 'spacer' }), cursorPos, indent, h('span', { class: 'status-item' }, 'UTF-8'), eol, lang, source);
   function drawStatus() {
@@ -624,7 +715,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'edit.paste', category: 'Edit', title: 'Paste', label: 'Ctrl+V', enabled: hasFile, run: async () => { const t = await navigator.clipboard.readText().catch(() => null); if (t != null) { editor.focus(); editor.trigger('menu', 'type', { text: t }); } } },
     { id: 'edit.find', category: 'Edit', title: 'Find', icon: 'search', label: 'Ctrl+F', enabled: hasFile, run: editorAction('actions.find') },
     { id: 'edit.replace', category: 'Edit', title: 'Replace', icon: 'replace', label: 'Ctrl+H', enabled: hasFile, run: editorAction('editor.action.startFindReplaceAction') },
-    { id: 'edit.findInFiles', category: 'Edit', title: 'Find in Files…', icon: 'search', key: 'Ctrl+Shift+F', enabled: hasProject, run: findInFiles },
+    { id: 'edit.findInFiles', category: 'Edit', title: 'Find in Files', icon: 'search', key: 'Ctrl+Shift+F', enabled: hasProject, run: () => findInFiles(false) },
+    { id: 'edit.replaceInFiles', category: 'Edit', title: 'Replace in Files', icon: 'replace-all', key: 'Ctrl+Shift+H', enabled: hasProject, run: () => findInFiles(true) },
     { id: 'edit.goToLine', category: 'Edit', title: 'Go to Line…', key: 'Ctrl+G', enabled: hasFile, run: () => openPalette(':', (n) => { editor.setPosition({ lineNumber: n, column: 1 }); editor.revealLineInCenter(n); editor.focus(); }) },
     { id: 'edit.symbol', category: 'Edit', title: 'Go to Symbol in File…', icon: 'symbol-class', label: 'Ctrl+Shift+O', enabled: hasFile, run: editorAction('editor.action.quickOutline') },
     { id: 'edit.emmet', category: 'Edit', title: 'Emmet: Expand Abbreviation', label: 'Tab', enabled: hasFile, run: editorAction('editor.action.triggerSuggest') },
@@ -635,10 +727,15 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'view.palette', category: 'View', title: 'Command Palette…', icon: 'symbol-event', key: 'Ctrl+Shift+P', run: () => openPalette('>') },
     { id: 'view.paletteF1', title: 'Command Palette', key: 'F1', run: () => openPalette('>') },
     { id: 'view.quickOpen', category: 'View', title: 'Go to File…', icon: 'go-to-file', key: 'Ctrl+P', enabled: hasProject, run: () => openPalette('') },
-    { id: 'view.explorer', category: 'View', title: 'Solution Explorer', icon: 'list-tree', key: 'Ctrl+Alt+L', run: () => { setLayout({ right: true }); setRightView('explorer'); explorer.focusTree(); } },
-    { id: 'view.scm', category: 'View', title: 'Source Control', icon: 'source-control', key: 'Ctrl+Shift+G', run: () => { setLayout({ right: true }); setRightView('scm'); } },
-    { id: 'view.searchExplorer', title: 'Search Solution Explorer', key: 'Ctrl+;', run: () => { setLayout({ right: true }); explorer.focusSearch(); } },
-    { id: 'view.properties', category: 'View', title: 'Properties Window', icon: 'settings', key: 'F4', run: () => setLayout({ props: !layout.props }) },
+    { id: 'view.explorer', category: 'View', title: 'Explorer', icon: 'files', key: 'Ctrl+Shift+E', run: () => showView('explorer') },
+    { id: 'view.search', category: 'View', title: 'Search', icon: 'search', run: () => showView('search') },
+    { id: 'view.scm', category: 'View', title: 'Source Control', icon: 'source-control', key: 'Ctrl+Shift+G', run: () => showView('scm') },
+    { id: 'view.outline', category: 'View', title: 'Outline', icon: 'symbol-class', run: () => showView('outline') },
+    { id: 'view.run', category: 'View', title: 'Run and Debug', icon: 'debug-alt', key: 'Ctrl+Shift+D', run: () => showView('run') },
+    { id: 'view.extensions', category: 'View', title: 'Extensions', icon: 'extensions', key: 'Ctrl+Shift+X', run: () => showView('extensions') },
+    { id: 'view.sidebar', category: 'View', title: 'Toggle Primary Side Bar', icon: 'layout-sidebar-left', key: 'Ctrl+B', run: () => setLayout({ side: !layout.side }) },
+    { id: 'view.searchExplorer', title: 'Filter Explorer', key: 'Ctrl+;', run: () => { showView('explorer', false); explorer.focusSearch(); } },
+    { id: 'view.properties', category: 'View', title: 'Toggle Secondary Side Bar (Properties)', icon: 'layout-sidebar-right', key: 'F4', run: () => setLayout({ props: !layout.props }) },
     { id: 'view.errors', category: 'View', title: 'Error List', icon: 'error', key: 'Ctrl+Shift+M', run: () => show('errors') },
     { id: 'view.output', category: 'View', title: 'Output', icon: 'output', key: 'Ctrl+Shift+U', run: () => show('output') },
     { id: 'view.console', category: 'View', title: 'Console', icon: 'terminal', key: 'Ctrl+Shift+Y', run: () => show('console') },
@@ -652,7 +749,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'view.zoomIn', category: 'View', title: 'Zoom In', icon: 'zoom-in', key: 'Ctrl+=', run: () => updateSettings({ fontSize: Math.min(32, settings.fontSize + 1) }) },
     { id: 'view.zoomOut', category: 'View', title: 'Zoom Out', icon: 'zoom-out', key: 'Ctrl+-', run: () => updateSettings({ fontSize: Math.max(9, settings.fontSize - 1) }) },
     { id: 'view.zoomReset', category: 'View', title: 'Reset Zoom', key: 'Ctrl+0', run: () => updateSettings({ fontSize: 14 }) },
-    { id: 'view.theme', category: 'View', title: 'Toggle Light/Dark Theme', icon: 'color-mode', run: () => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' }) },
+    { id: 'view.theme', category: 'Preferences', title: 'Color Theme…', icon: 'symbol-color', key: 'Ctrl+K Ctrl+T', run: () => pickTheme() },
+    { id: 'view.toggleTheme', category: 'Preferences', title: 'Toggle Light/Dark Theme', icon: 'color-mode', run: () => updateSettings({ theme: themeById(settings.theme).kind === 'dark' ? (settings.theme === 'dark' ? 'light' : 'modern-light') : (settings.theme === 'light' ? 'dark' : 'modern-dark') }) },
     { id: 'view.markdown', category: 'View', title: 'Open Markdown Preview', icon: 'open-preview', key: 'Ctrl+Alt+V', enabled: () => !!ws.active && extname(ws.active) === 'md', run: () => openMarkdownPreview() },
     { id: 'build.run', category: 'Debug', title: 'Start', icon: 'play', key: 'F5', enabled: hasProject, run: () => runApp() },
     { id: 'build.runExternal', category: 'Debug', title: 'Start in New Browser Tab', icon: 'link-external', key: 'Ctrl+F5', enabled: hasProject, run: () => runApp(true) },
@@ -753,18 +851,18 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   }
   function reveal(path: string) {
     for (let d = path.split('/').slice(0, -1), i = 1; i <= d.length; i++) ws.expanded.add(d.slice(0, i).join('/'));
-    setLayout({ right: true });
+    showView('explorer', false);
     ws.select(path);
   }
 
   // ---------- menus ----------
   const MENUS: [string, (string | '-')[]][] = [
     ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.cloneGitHub', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.reopenClosed', 'file.closeAll', 'file.closeProject']],
-    ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
-    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.scm', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.split', 'view.zen', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
+    ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', 'edit.replaceInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
+    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.search', 'view.scm', 'view.outline', 'view.run', 'view.extensions', '-', 'view.sidebar', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.split', 'view.zen', '-', 'view.wordWrap', 'view.minimap', 'view.theme', 'view.toggleTheme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
     ['Project', ['file.newFile', 'file.newFolder', 'file.upload', '-', 'file.renameProject', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],
     ['Debug', ['build.run', 'build.runExternal', 'build.stop', '-', 'build.clearConsole']],
-    ['Tools', ['view.palette', 'tools.settings']],
+    ['Tools', ['view.palette', 'view.extensions', 'view.theme', 'tools.settings']],
     ['Window', ['tools.resetLayout', 'file.closeAll']],
     ['Help', ['tools.shortcuts', 'help.about']],
   ];
@@ -805,19 +903,16 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     return h('button', { class: `icon-btn ${extra}`, title: `${c.title.replace('…', '')}${sc ? ` (${sc})` : ''}`, 'aria-label': c.title, dataset: { cmd: id }, onclick: () => commands.run(id) }, icon(c.icon ?? 'circle'));
   };
   const runBtn = h('button', { class: 'run-btn', title: 'Start (F5)', onclick: () => commands.run('build.run') }, icon('play'), h('span', {}, 'Run'));
-  const toggles = { panel: tbtn('view.togglePanel', 'toggle'), preview: tbtn('view.preview', 'toggle'), explorer: tbtn('view.explorer', 'toggle') };
+  const toggles = { panel: tbtn('view.togglePanel', 'toggle'), preview: tbtn('view.preview', 'toggle'), side: tbtn('view.sidebar', 'toggle'), props: tbtn('view.properties', 'toggle') };
   function toolbarToggles() {
     toggles.panel.classList.toggle('on', layout.panel);
     toggles.preview.classList.toggle('on', layout.preview);
-    toggles.explorer.classList.toggle('on', layout.right);
+    toggles.side.classList.toggle('on', layout.side);
+    toggles.props.classList.toggle('on', layout.props);
   }
-  toggles.explorer.onclick = () => setLayout({ right: !layout.right });
-  const toolbar = h('div', { class: 'toolbar' },
-    tbtn('file.newFile'), tbtn('file.openFolder'), tbtn('file.save'), tbtn('file.saveAll'), h('span', { class: 'tb-sep' }),
-    tbtn('edit.undo'), tbtn('edit.redo'), h('span', { class: 'tb-sep' }),
+  const toolbar = h('div', { class: 'title-actions' },
     runBtn, tbtn('build.runExternal'), tbtn('build.stop'), h('span', { class: 'tb-sep' }),
-    tbtn('edit.findInFiles'), tbtn('edit.format'), h('span', { class: 'spacer' }),
-    tbtn('file.share'), h('span', { class: 'tb-sep' }), toggles.explorer, toggles.panel, toggles.preview, tbtn('view.theme'), tbtn('tools.settings'));
+    tbtn('file.share'), h('span', { class: 'tb-sep' }), toggles.side, toggles.panel, toggles.props, toggles.preview);
   function updateToolbar() {
     for (const b of toolbar.querySelectorAll<HTMLButtonElement>('[data-cmd]')) {
       const c = commands.get(b.dataset.cmd!);
@@ -827,56 +922,68 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   const searchLabel = h('span', {}, ws.project?.name ?? 'Search');
   const titleProjectName = h('span', {}, ws.project?.name ?? '');
-  const search = h('button', { class: 'title-search', onclick: () => openPalette('') }, icon('search'), searchLabel, h('kbd', {}, commands.isMac ? '⌘P' : 'Ctrl+P'));
+  const search = h('button', { class: 'title-search', title: 'Search files, run commands (Ctrl+P, Ctrl+Shift+P)', onclick: () => openPalette('') }, icon('search'), searchLabel, h('kbd', {}, commands.isMac ? '⌘P' : 'Ctrl+P'));
   const titlebar = h('header', { class: 'titlebar' },
     h('div', { class: 'title-logo', title: 'Nimbus Studio', onclick: () => commands.run('file.closeProject') }, logo()),
     h('button', { class: 'icon-btn mobile-only', title: 'All commands', onclick: () => openPalette('>') }, icon('menu')),
     menubar,
-    h('button', { class: 'icon-btn mobile-only', title: 'Files', onclick: () => setLayout({ right: !layout.right, props: false }) }, icon('files')), search, h('span', { class: 'spacer' }),
-    h('span', { class: 'title-project', title: 'Rename project', onclick: renameCurrentProject }, icon(ws.project?.source === 'disk' ? 'root-folder' : 'project'), titleProjectName));
+    h('button', { class: 'icon-btn mobile-only', title: 'Files', onclick: () => { setLayout({ props: false }); toggleView('explorer'); } }, icon('files')),
+    h('span', { class: 'spacer' }), search, h('span', { class: 'spacer' }),
+    h('span', { class: 'title-project', title: 'Rename project', onclick: renameCurrentProject }, icon(ws.project?.source === 'disk' ? 'root-folder' : 'project'), titleProjectName),
+    toolbar);
 
-  root.append(h('div', { class: 'shell' }, titlebar, toolbar, workbench, status));
+  root.append(h('div', { class: 'shell' }, titlebar, workbench, status));
   applyLayout();
 
   // ---------- extra dialogs ----------
-  function findInFiles() {
-    const input = h('input', { class: 'input', placeholder: 'Search text in all files', spellcheck: 'false' });
-    const caseBtn = h('button', { class: 'chip', title: 'Match case' }, 'Aa');
-    const regexBtn = h('button', { class: 'chip', title: 'Use regular expression' }, '.*');
-    const results = h('div', { class: 'find-results' });
-    let matchCase = false, regex = false;
-    caseBtn.onclick = () => { matchCase = !matchCase; caseBtn.classList.toggle('on', matchCase); run(); };
-    regexBtn.onclick = () => { regex = !regex; regexBtn.classList.toggle('on', regex); run(); };
-    const run = debounce(() => {
-      clear(results);
-      const q = input.value;
-      if (!q) return;
-      let total = 0, filesHit = 0;
-      for (const path of ws.files) {
-        const m = ws.model(path);
-        if (!m) continue;
-        let found: monaco.editor.FindMatch[];
-        try { found = m.findMatches(q, false, regex, matchCase, null, false, 500); } catch { results.replaceChildren(h('div', { class: 'dialog-error' }, 'Invalid regular expression')); return; }
-        if (!found.length) continue;
-        filesHit++;
-        total += found.length;
-        results.append(h('div', { class: 'find-file' }, icon(...(fileIcon(path) as [string, string])), path, h('span', { class: 'badge' }, String(found.length))));
-        for (const f of found.slice(0, 50)) {
-          const line = m.getLineContent(f.range.startLineNumber);
-          const s = f.range.startColumn - 1, e = f.range.startLineNumber === f.range.endLineNumber ? f.range.endColumn - 1 : line.length;
-          const from = Math.max(0, s - 40);
-          results.append(h('button', { class: 'find-hit', onclick: () => { dispose(); ws.openFile(path); editor.setSelection(f.range); editor.revealRangeInCenter(f.range); editor.focus(); } },
-            h('span', { class: 'muted' }, String(f.range.startLineNumber)),
-            h('span', { class: 'mono' }, (from ? '…' : '') + line.slice(from, s).trimStart(), h('mark', {}, line.slice(s, e)), line.slice(e, e + 80))));
-        }
-      }
-      results.prepend(h('div', { class: 'muted small' }, total ? `${total} result${total === 1 ? '' : 's'} in ${filesHit} file${filesHit === 1 ? '' : 's'}` : 'No results'));
-    }, 150);
-    input.addEventListener('input', run);
-    const dispose = showPanel('Find in Files', h('div', { class: 'find' }, h('div', { class: 'find-bar' }, input, caseBtn, regexBtn), results), true);
-    const sel = editor.getModel() && editor.getSelection() ? editor.getModel()!.getValueInRange(editor.getSelection()!) : '';
-    if (sel && !sel.includes('\n')) { input.value = sel; run(); }
-    requestAnimationFrame(() => input.select());
+  function findInFiles(withReplace: boolean) {
+    const m = editor.getModel(), sel = editor.getSelection();
+    const text = m && sel && !sel.isEmpty() ? m.getValueInRange(sel) : undefined;
+    showView('search', false);
+    searchView.focus(text, withReplace);
+  }
+
+  function pickTheme() {
+    const original = settings.theme;
+    let chosen = false;
+    const input = h('input', { class: 'input', placeholder: 'Select Color Theme (Up/Down to preview)', spellcheck: 'false' });
+    const list = h('div', { class: 'lang-list' });
+    let idx = Math.max(0, THEMES.findIndex((t) => t.id === original));
+    const previewTheme = (id: string) => { applyThemeVars(id); monaco.editor.setTheme(monacoThemeName(id)); };
+    const visible = () => THEMES.filter((t) => t.label.toLowerCase().includes(input.value.toLowerCase()));
+    const draw = () => {
+      const items = visible();
+      idx = Math.min(idx, Math.max(0, items.length - 1));
+      list.replaceChildren(...['dark', 'light'].flatMap((kind) => {
+        const group = items.filter((t) => t.kind === kind);
+        if (!group.length) return [];
+        return [h('div', { class: 'muted small theme-group' }, kind === 'dark' ? 'Dark themes' : 'Light themes'), ...group.map((t) =>
+          h('button', { class: `find-hit lang ${items.indexOf(t) === idx ? 'on' : ''}`, onmouseenter: () => previewTheme(t.id), onclick: () => choose(t.id) },
+            h('span', { class: 'theme-swatch' }, ...['--editor', '--accent', '--text'].map((v) => h('i', { style: `background:${t.vars[v]}` }))),
+            h('span', {}, t.label), t.id === original ? h('span', { class: 'muted' }, 'current') : h('span', {})))];
+      }));
+      const cur = items[idx];
+      if (cur) previewTheme(cur.id);
+    };
+    const choose = (id: string) => { chosen = true; dispose(); updateSettings({ theme: id }); };
+    input.addEventListener('input', () => { idx = 0; draw(); });
+    input.addEventListener('keydown', (e) => {
+      const n = visible().length;
+      if (e.key === 'ArrowDown') { e.preventDefault(); idx = (idx + 1) % n; draw(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); idx = (idx - 1 + n) % n; draw(); }
+      else if (e.key === 'Enter') { const t = visible()[idx]; if (t) choose(t.id); }
+    });
+    const body = h('div', { class: 'find' }, input, list);
+    const dispose = showPanel('Color Theme', body);
+    // Closing without choosing (Esc, X, click outside) puts the original theme back.
+    const watch = new MutationObserver(() => {
+      if (body.isConnected) return;
+      watch.disconnect();
+      if (!chosen) previewTheme(original);
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    draw();
+    requestAnimationFrame(() => input.focus());
   }
 
   function openSettings() {
@@ -915,9 +1022,21 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   // ---------- settings + events ----------
   function applySettings() {
-    document.documentElement.dataset.theme = settings.theme;
-    monaco.editor.setTheme(settings.theme === 'light' ? 'nimbus-light' : 'nimbus-dark');
-    const opts = { fontSize: settings.fontSize, minimap: { enabled: settings.minimap }, wordWrap: settings.wordWrap ? 'on' : 'off' } as const;
+    applyThemeVars(settings.theme);
+    monaco.editor.setTheme(monacoThemeName(settings.theme));
+    const opts: monaco.editor.IEditorOptions = {
+      fontSize: settings.fontSize,
+      minimap: { enabled: settings.minimap },
+      wordWrap: settings.wordWrap ? 'on' : 'off',
+      stickyScroll: { enabled: settings.stickyScroll },
+      bracketPairColorization: { enabled: settings.bracketColors },
+      guides: { bracketPairs: settings.bracketColors ? 'active' : false, indentation: true },
+      fontLigatures: settings.ligatures,
+      cursorSmoothCaretAnimation: settings.smoothCaret ? 'on' : 'off',
+      cursorBlinking: settings.smoothCaret ? 'smooth' : 'blink',
+      linkedEditing: settings.linkedEditing,
+      inlayHints: { enabled: settings.inlayHints ? 'on' : 'off' },
+    };
     editor.updateOptions(opts);
     splitEditor?.updateOptions(opts);
     for (const m of ws.models.values()) m.updateOptions({ tabSize: settings.tabSize });
@@ -939,7 +1058,10 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     ws.on('tree', refreshPackages),
     ws.on('dirty', refreshPackages),
     ws.on('tabs', () => { drawTabs(); updateToolbar(); }),
-    ws.on('active', () => { syncEditor(); drawTabs(); updateToolbar(); if (mobileQuery.matches && layout.right) setLayout({ right: false }); }),
+    ws.on('active', () => { syncEditor(); drawTabs(); updateToolbar(); if (mobileQuery.matches && layout.side && layout.view === 'explorer') setLayout({ side: false }); }),
+    ws.on('tree', () => { if (layout.view === 'run') drawRunView(); }),
+    onSettings(() => { if (layout.view === 'extensions') extensions.draw(); }),
+    ...offRunChecks,
     ws.on('dirty', debounce(() => { drawTabs(); }, 50)),
     ws.on('select', updateToolbar),
     ws.on('saved', () => { if (!building && !mdPath) liveReload(); }),

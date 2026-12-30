@@ -1,6 +1,7 @@
 import '@vscode/codicons/dist/codicon.css';
 import './styles.css';
 import { settings } from './settings';
+import { applyThemeVars } from './themes';
 import { renderStart } from './ui/start';
 import { loadProject, saveProject, type Project } from './fs';
 import { h } from './dom';
@@ -8,7 +9,7 @@ import { toast } from './ui/dialog';
 import { readShareLink } from './share';
 
 const root = document.getElementById('app')!;
-document.documentElement.dataset.theme = settings.theme;
+applyThemeVars(settings.theme);
 
 type Workbench = typeof import('./workbench');
 let workbench: Workbench | null = null;

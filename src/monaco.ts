@@ -1,4 +1,5 @@
 import * as monaco from 'monaco-editor';
+import { defineMonacoThemes } from './themes';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker.js?worker';
 import CssWorker from 'monaco-editor/language/css/css.worker.js?worker';
@@ -40,38 +41,17 @@ ts.javascriptDefaults.setCompilerOptions({ ...compilerOptions, strict: false, ch
 ts.typescriptDefaults.setEagerModelSync(true);
 ts.javascriptDefaults.setEagerModelSync(true);
 
-monaco.editor.defineTheme('nimbus-dark', {
-  base: 'vs-dark',
-  inherit: true,
-  rules: [
-    { token: 'comment', foreground: '6a7a8c', fontStyle: 'italic' },
-    { token: 'keyword', foreground: 'b39dff' },
-    { token: 'string', foreground: 'e6b673' },
-    { token: 'number', foreground: '7fd4c1' },
-    { token: 'type', foreground: '6cc3ff' },
-  ],
-  colors: {
-    'editor.background': '#17171d',
-    'editor.lineHighlightBackground': '#ffffff08',
-    'editorLineNumber.foreground': '#4b4b5c',
-    'editorLineNumber.activeForeground': '#a9a9c4',
-    'editor.selectionBackground': '#7c6cff44',
-    'editorCursor.foreground': '#9d8fff',
-    'editorIndentGuide.background1': '#ffffff10',
-    'editorWidget.background': '#202028',
-    'minimap.background': '#17171d',
-  },
-});
-monaco.editor.defineTheme('nimbus-light', {
-  base: 'vs',
-  inherit: true,
-  rules: [{ token: 'comment', foreground: '6a737d', fontStyle: 'italic' }],
-  colors: {
-    'editor.background': '#ffffff',
-    'editor.selectionBackground': '#7c6cff33',
-    'editorCursor.foreground': '#5b4be0',
-  },
-});
+defineMonacoThemes(monaco);
+
+// Inlay hints are computed by the worker but only shown when the editor's inlayHints option is on,
+// so the Inlay Hints toggle never restarts the language service.
+const inlay = {
+  includeInlayParameterNameHints: 'literals', includeInlayFunctionParameterTypeHints: true,
+  includeInlayVariableTypeHints: true, includeInlayPropertyDeclarationTypeHints: true,
+  includeInlayFunctionLikeReturnTypeHints: true, includeInlayEnumMemberValueHints: true,
+} as const;
+ts.typescriptDefaults.setInlayHintsOptions(inlay);
+ts.javascriptDefaults.setInlayHintsOptions(inlay);
 
 /**
  * Monaco only re-checks a model when that model changes, so errors that depend on other
@@ -150,3 +130,21 @@ export async function transpile(model: monaco.editor.ITextModel): Promise<string
 
 export { monaco };
 if (import.meta.env.DEV) (window as any).monaco = monaco;
+
+export interface NavItem { text: string; kind: string; start: number; end: number; children: NavItem[] }
+/** Symbol tree for a TS/JS model from the language service (null for other languages). */
+export async function navigationTree(model: monaco.editor.ITextModel): Promise<NavItem[] | null> {
+  const lang = model.getLanguageId();
+  if (lang !== 'typescript' && lang !== 'javascript') return null;
+  const get = lang === 'typescript' ? await ts.getTypeScriptWorker() : await ts.getJavaScriptWorker();
+  const worker = await get(model.uri);
+  const tree = await worker.getNavigationTree(model.uri.toString());
+  if (!tree) return [];
+  const conv = (n: any): NavItem => ({
+    text: n.text, kind: n.kind,
+    start: n.spans?.[0]?.start ?? 0,
+    end: (n.spans?.[0]?.start ?? 0) + (n.spans?.[0]?.length ?? 0),
+    children: (n.childItems ?? []).filter((c: any) => c.kind !== 'alias').map(conv),
+  });
+  return (tree.childItems ?? []).filter((c: any) => c.kind !== 'alias').map(conv);
+}

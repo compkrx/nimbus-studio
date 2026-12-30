@@ -50,17 +50,35 @@ function matches(binding: string, e: KeyboardEvent) {
   return e.code.toLowerCase() === `key${key}` || e.code.toLowerCase() === `digit${key}` || (key === '`' && e.code === 'Backquote') || (key === '=' && e.code === 'Equal') || (key === '-' && e.code === 'Minus');
 }
 
+// Chords ("Ctrl+K Ctrl+T"): the first stroke is remembered for a moment. Inside the code editor the
+// first stroke is left to Monaco (it has its own Ctrl+K chords); the shell registers chord
+// commands with Monaco separately.
+let pending: string | null = null;
+let pendingAt = 0;
+
 export function installKeybindings() {
   window.addEventListener(
     'keydown',
     (e) => {
-      for (const c of registry.values()) {
-        if (c.key && matches(c.key, e) && (!c.enabled || c.enabled())) {
-          e.preventDefault();
-          e.stopPropagation();
-          c.run();
-          return;
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      const stop = () => { e.preventDefault(); e.stopPropagation(); };
+      if (pending && Date.now() - pendingAt < 1500) {
+        const first = pending;
+        pending = null;
+        for (const c of registry.values()) {
+          const [a, b] = c.key?.split(' ') ?? [];
+          if (b && a === first && matches(b, e) && (!c.enabled || c.enabled())) { stop(); c.run(); return; }
         }
+      }
+      pending = null;
+      for (const c of registry.values()) {
+        if (c.key && !c.key.includes(' ') && matches(c.key, e) && (!c.enabled || c.enabled())) { stop(); c.run(); return; }
+      }
+      const inEditor = (e.target as HTMLElement | null)?.closest?.('.monaco-editor');
+      if (inEditor) return;
+      for (const c of registry.values()) {
+        const [a, b] = c.key?.split(' ') ?? [];
+        if (b && matches(a, e)) { stop(); pending = a; pendingAt = Date.now(); return; }
       }
     },
     true,

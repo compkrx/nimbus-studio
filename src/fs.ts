@@ -90,9 +90,10 @@ export function languageOf(path: string) {
 const MIME: Record<string, string> = {
   html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', mjs: 'text/javascript',
   jsx: 'text/javascript', ts: 'text/javascript', tsx: 'text/javascript', json: 'application/json',
-  svg: 'image/svg+xml', md: 'text/markdown', txt: 'text/plain', xml: 'application/xml',
+  svg: 'image/svg+xml', md: 'text/markdown', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+  webp: 'image/webp', ico: 'image/x-icon', bmp: 'image/bmp', avif: 'image/avif', txt: 'text/plain', xml: 'application/xml',
 };
-export const mimeOf = (path: string) => (MIME[extname(path)] ?? 'text/plain') + '; charset=utf-8';
+export const mimeOf = (path: string) => { const m = MIME[extname(path)] ?? 'text/plain'; return m.startsWith('image/') && m !== 'image/svg+xml' ? m : m + '; charset=utf-8'; };
 
 const ICONS: Record<string, [string, string]> = {
   html: ['code', 'c-orange'], htm: ['code', 'c-orange'], css: ['symbol-color', 'c-blue'], scss: ['symbol-color', 'c-pink'],
@@ -106,8 +107,38 @@ export const fileIcon = (path: string) => ICONS[extname(path)] ?? ['file', ''];
 
 // ---------- local disk (File System Access API) ----------
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', '__pycache__']);
-const BINARY = /\.(png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|tar|7z|exe|dll|so|wasm|mp3|mp4|mov|woff2?|ttf|otf|eot)$/i;
+const BINARY = /\.(pdf|zip|gz|tar|7z|exe|dll|so|wasm|mp3|mp4|mov|woff2?|ttf|otf|eot)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp|ico|bmp|avif)$/i;
+/** Files we can't store at all (images are fine: they're kept as data URLs). */
 export const isBinaryName = (name: string) => BINARY.test(name);
+export const isImagePath = (name: string) => IMAGE.test(name);
+export const MAX_IMAGE = 2_000_000;
+
+export function readAsDataUrl(file: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+
+export function dataUrlToBlob(dataUrl: string) {
+  const comma = dataUrl.indexOf(',');
+  const meta = dataUrl.slice(5, comma);
+  const mime = meta.split(';')[0] || 'application/octet-stream';
+  const bin = meta.includes(';base64') ? atob(dataUrl.slice(comma + 1)) : decodeURIComponent(dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+/** Read a dropped/picked file: text as text, images as data URLs, anything else is null. */
+export async function readFileContent(file: File) {
+  if (isImagePath(file.name)) return file.size <= MAX_IMAGE ? readAsDataUrl(file) : null;
+  if (isBinaryName(file.name) || file.size > 2_000_000) return null;
+  return file.text();
+}
 
 export const hasFsAccess = () => 'showDirectoryPicker' in window;
 
@@ -120,8 +151,9 @@ export async function readDirectory(dir: FileSystemDirectoryHandle, prefix = '',
       await readDirectory(entry as FileSystemDirectoryHandle, path, out);
     } else {
       const file = await (entry as FileSystemFileHandle).getFile();
-      if (file.size > 2_000_000 || isBinaryName(name)) { out.skipped++; continue; }
-      out.files[path] = await file.text();
+      const content = await readFileContent(file);
+      if (content == null) { out.skipped++; continue; }
+      out.files[path] = content;
     }
   }
   return out;
@@ -144,7 +176,7 @@ export async function writeDiskFile(root: FileSystemDirectoryHandle, path: strin
   const d = await dirFor(root, dirname(path), true);
   const fh = await d.getFileHandle(basename(path), { create: true });
   const w = await (fh as any).createWritable();
-  await w.write(content);
+  await w.write(isImagePath(path) && content.startsWith('data:') ? dataUrlToBlob(content) : content);
   await w.close();
 }
 
@@ -155,4 +187,11 @@ export async function makeDiskDir(root: FileSystemDirectoryHandle, path: string)
 export async function removeDiskEntry(root: FileSystemDirectoryHandle, path: string) {
   const d = await dirFor(root, dirname(path), false);
   await d.removeEntry(basename(path), { recursive: true });
+}
+
+/** Approximate decoded size of a data URL (or a text file's length). */
+export function formatBytesSafe(content: string) {
+  const comma = content.startsWith('data:') ? content.indexOf(',') : -1;
+  const n = comma >= 0 ? Math.round(((content.length - comma - 1) * 3) / 4) : new Blob([content]).size;
+  return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 }

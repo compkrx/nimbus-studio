@@ -1,6 +1,6 @@
 import { h, icon, clear } from '../dom';
 import { ws } from '../workspace';
-import { basename, dirname, fileIcon, join, isValidName, readDirectory, ensurePermission, isBinaryName } from '../fs';
+import { basename, dirname, fileIcon, join, isValidName, readDirectory, ensurePermission, readFileContent } from '../fs';
 import { prompt, confirm, toast, contextMenu } from './dialog';
 
 interface Node { name: string; path: string; folder: boolean; children: Node[] }
@@ -110,10 +110,11 @@ export function createExplorer() {
     const files = [...(e.dataTransfer?.files ?? [])];
     let added = 0;
     for (const f of files) {
-      if (isBinaryName(f.name) || f.size > 2_000_000) continue;
+      const content = await readFileContent(f);
+      if (content == null) continue;
       const path = join(target, f.name);
       if (ws.exists(path)) continue;
-      await safely(async () => { await ws.createFile(path, await f.text()); added++; });
+      await safely(async () => { await ws.createFile(path, content); added++; });
     }
     if (files.length) toast(`Added ${added} of ${files.length} file(s).`, added ? 'ok' : 'info');
   }

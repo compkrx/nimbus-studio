@@ -1,7 +1,7 @@
 import { monaco, revalidateAll } from './monaco';
 import {
   type Project, saveProject, ancestors, basename, dirname, languageOf,
-  writeDiskFile, removeDiskEntry, makeDiskDir, ensurePermission,
+  writeDiskFile, removeDiskEntry, makeDiskDir, ensurePermission, isImagePath,
 } from './fs';
 import { settings } from './settings';
 import { recordVersion, moveHistory } from './history';
@@ -42,7 +42,7 @@ class Workspace {
     this.close();
     this.project = project;
     project.folders ??= [];
-    for (const [path, content] of Object.entries(project.files)) this.createModel(path, content);
+    for (const [path, content] of Object.entries(project.files)) if (!isImagePath(path)) this.createModel(path, content);
     this.expanded = new Set(['', ...project.folders.filter((f) => !f.includes('/'))]);
     this.emit('project');
     this.emit('tree');
@@ -79,7 +79,7 @@ class Workspace {
     const prefix = `/${this.project?.id}/`;
     if (!this.project || !uri.path.startsWith(prefix)) return null;
     const path = uri.path.slice(prefix.length);
-    return this.models.has(path) ? path : null;
+    return this.models.has(path) ? path : null; // only text files have markers
   }
 
   private createModel(path: string, content: string) {
@@ -122,7 +122,7 @@ class Workspace {
 
   // ---------- tabs ----------
   openFile(path: string) {
-    if (!this.models.has(path)) return;
+    if (!this.project || !(path in this.project.files)) return;
     if (!this.tabs.includes(path)) {
       const i = this.active ? this.tabs.indexOf(this.active) + 1 : this.tabs.length;
       this.tabs.splice(i, 0, path);
@@ -215,7 +215,7 @@ class Workspace {
     await this.disk((root) => writeDiskFile(root, path, content));
     this.project.files[path] = content;
     this.addFolders(path, false);
-    this.createModel(path, content);
+    if (!isImagePath(path)) this.createModel(path, content);
     this.persist();
     this.emit('tree');
     this.emit('saved', path);
@@ -253,14 +253,16 @@ class Workspace {
       await removeDiskEntry(root, from);
     });
     for (const [a, b] of moves) {
-      const old = this.models.get(a)!;
+      const old = this.models.get(a);
       const dirty = this.isDirty(a);
-      const value = old.getValue();
+      const value = old ? old.getValue() : p.files[a];
       p.files[b] = dirty ? p.files[a] : value;
       delete p.files[a];
       this.disposeModel(a);
-      const m = this.createModel(b, p.files[b]);
-      if (dirty) m.setValue(value);
+      if (!isImagePath(b)) {
+        const m = this.createModel(b, p.files[b]);
+        if (dirty) m.setValue(value);
+      }
       this.tabs = this.tabs.map((t) => (t === a ? b : t));
       if (this.active === a) this.active = b;
       if (this.selected === a) this.selected = b;
@@ -308,6 +310,7 @@ class Workspace {
       }
     }
     for (const [path, content] of Object.entries(files)) {
+      if (isImagePath(path)) continue;
       const m = this.models.get(path);
       if (!m) this.createModel(path, content);
       else if (!this.isDirty(path) && m.getValue() !== content) {

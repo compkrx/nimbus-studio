@@ -8,7 +8,7 @@ import { marked } from 'marked';
 import { listVersions } from '../history';
 import { runPython, stopPython } from '../python';
 import { timeAgo } from '../dom';
-import { languageOf } from '../fs';
+import { languageOf, isImagePath, formatBytesSafe } from '../fs';
 import { build } from '../runner';
 import { downloadZip, pickFolder, pickZip } from '../projects';
 import { createShareLink, MAX_LINK } from '../share';
@@ -16,7 +16,7 @@ import { createExplorer, newFile, newFolder, rename, remove, reload } from './ex
 import { createBottomPanel, createProperties, consoleWrite, consoleClear, markerCounts, log, type PanelTab } from './panels';
 import { openPalette } from './palette';
 import { confirm, toast, contextMenu, showPanel } from './dialog';
-import { logo, type OpenFn } from './start';
+import { logo, openGitHubDialog, type OpenFn } from './start';
 
 interface Layout { right: boolean; props: boolean; panel: boolean; preview: boolean; rightW: number; propsH: number; panelH: number; previewW: number }
 const LAYOUT_KEY = 'nimbus:layout';
@@ -37,7 +37,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const diffActions = h('div', { class: 'pane-actions' });
   const diffView = h('div', { class: 'diff-view', hidden: true },
     h('div', { class: 'diff-head' }, icon('diff'), diffTitle, diffActions), diffHost);
-  const editorGroup = h('div', { class: 'editor-group' }, tabStrip, breadcrumbs, editorHost, welcome, diffView);
+  const imageView = h('div', { class: 'image-view', hidden: true });
+  const editorGroup = h('div', { class: 'editor-group' }, tabStrip, breadcrumbs, editorHost, imageView, welcome, diffView);
   const editor = monaco.editor.create(editorHost, {
     model: null,
     theme: settings.theme === 'light' ? 'nimbus-light' : 'nimbus-dark',
@@ -71,12 +72,34 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       if (vs) editor.restoreViewState(vs);
       editor.focus();
     }
+    const image = !!path && isImagePath(path);
     editorHost.hidden = !model;
-    welcome.hidden = !!model;
-    breadcrumbs.hidden = !model;
+    imageView.hidden = !image;
+    welcome.hidden = !!model || image;
+    breadcrumbs.hidden = !model && !image;
+    if (image) drawImage(path!);
     drawBreadcrumbs();
     drawStatus();
     document.title = `${path ? basename(path) + ' — ' : ''}${ws.project?.name ?? ''} — Nimbus Studio`;
+  }
+
+  function drawImage(path: string) {
+    const src = ws.project?.files[path] ?? '';
+    const info = h('span', { class: 'muted' });
+    let zoom = 1;
+    const img = h('img', { src, alt: basename(path), draggable: false });
+    img.onload = () => { info.textContent = `${img.naturalWidth} × ${img.naturalHeight} px · ${formatBytesSafe(src)}`; };
+    const setZoom = (z: number) => { zoom = Math.max(0.1, Math.min(16, z)); img.style.transform = `scale(${zoom})`; zoomLabel.textContent = `${Math.round(zoom * 100)}%`; };
+    const zoomLabel = h('span', { class: 'mono' }, '100%');
+    const stage = h('div', { class: 'image-stage' }, img);
+    stage.addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); } }, { passive: false });
+    imageView.replaceChildren(
+      h('div', { class: 'image-bar' }, icon('file-media'), info, h('span', { class: 'spacer' }),
+        h('button', { class: 'icon-btn', title: 'Zoom out', onclick: () => setZoom(zoom / 1.25) }, icon('zoom-out')), zoomLabel,
+        h('button', { class: 'icon-btn', title: 'Zoom in', onclick: () => setZoom(zoom * 1.25) }, icon('zoom-in')),
+        h('button', { class: 'icon-btn', title: 'Actual size', onclick: () => setZoom(1) }, icon('screen-normal')),
+        h('button', { class: 'icon-btn', title: 'Copy as data URL', onclick: () => { void navigator.clipboard.writeText(src); toast('Data URL copied.', 'ok'); } }, icon('copy'))),
+      stage);
   }
 
   function drawBreadcrumbs() {
@@ -84,6 +107,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     const path = ws.active;
     if (!path) return;
     const parts = path.split('/');
+    if (isImagePath(path)) breadcrumbs.hidden = false;
     breadcrumbs.append(h('span', { class: 'crumb' }, icon('project'), ws.project?.name ?? ''));
     parts.forEach((p, i) => {
       breadcrumbs.append(icon('chevron-right', 'crumb-sep'));
@@ -480,6 +504,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'file.newFolder', category: 'File', title: 'New Folder…', icon: 'new-folder', run: () => newFolder() },
     { id: 'file.newProject', category: 'File', title: 'New Project…', icon: 'add', key: 'Ctrl+Shift+N', run: () => closeProject(true) },
     { id: 'file.openFolder', category: 'File', title: 'Open Folder…', icon: 'folder-opened', key: 'Ctrl+O', run: openFolder },
+    { id: 'file.cloneGitHub', category: 'File', title: 'Clone from GitHub…', icon: 'github', run: () => openGitHubDialog(hooks.onOpen) },
     { id: 'file.importZip', category: 'File', title: 'Import .zip…', icon: 'file-zip', run: importZip },
     { id: 'file.save', category: 'File', title: 'Save', icon: 'save', key: 'Ctrl+S', enabled: hasFile, run: () => saveActive() },
     { id: 'file.saveAll', category: 'File', title: 'Save All', icon: 'save-all', key: 'Ctrl+Shift+S', run: async () => { await ws.saveAll(); ws.status('All files saved', 'ok'); } },
@@ -599,7 +624,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   // ---------- menus ----------
   const MENUS: [string, (string | '-')[]][] = [
-    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
+    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.cloneGitHub', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
     ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
     ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
     ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],

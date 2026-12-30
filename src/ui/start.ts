@@ -1,7 +1,7 @@
 import { h, icon, clear, timeAgo } from '../dom';
 import { listProjects, loadProject, removeProject, type Project, type ProjectMeta } from '../fs';
-import { TEMPLATES, fromTemplate, pickFolder, pickZip, scratchProject } from '../projects';
-import { confirm, toast } from './dialog';
+import { TEMPLATES, fromTemplate, pickFolder, pickZip, scratchProject, cloneGitHub, parseGitHub } from '../projects';
+import { confirm, toast, showPanel } from './dialog';
 import { ensurePermission, readDirectory } from '../fs';
 
 export type OpenFn = (project: Project, openFiles?: string[]) => void;
@@ -60,7 +60,8 @@ export function renderStart(root: HTMLElement, onOpen: OpenFn) {
           h('h2', {}, 'Get started'),
           action('add', 'Create a new project', 'Pick a template and start coding', templates),
           action('folder-opened', 'Open a local folder', 'Edit files on your computer directly', openFolder),
-          action('file-zip', 'Import a .zip', 'Open an archive, for example a GitHub download', importZip),
+          action('github', 'Clone from GitHub', 'Open any public repository or folder', () => openGitHubDialog(onOpen)),
+          action('file-zip', 'Import a .zip', 'Open an archive from your computer', importZip),
           h('button', { class: 'link-btn', onclick: () => onOpen(scratchProject(), ['scratch.js']) }, 'Continue without a project', icon('arrow-right')),
         ),
       ),
@@ -158,6 +159,42 @@ export function renderStart(root: HTMLElement, onOpen: OpenFn) {
     );
     requestAnimationFrame(() => name.select());
   }
+}
+
+/** Dialog that clones a public GitHub repo with progress; shared by the start window and the IDE. */
+export function openGitHubDialog(onOpen: OpenFn) {
+  const input = h('input', { class: 'input', placeholder: 'owner/repo or https://github.com/owner/repo/tree/main/folder', spellcheck: 'false' });
+  const status = h('div', { class: 'muted small clone-status' }, 'Public repositories only. Up to 600 text and image files; node_modules and build folders are skipped.');
+  const bar = h('div', { class: 'progress', hidden: true }, h('div', { class: 'progress-fill' }));
+  const go = h('button', { class: 'btn primary', type: 'submit' }, 'Clone');
+  const examples = h('div', { class: 'tags' }, ['mdn/beginner-html-site-styled', 'mdn/beginner-html-site-scripted'].map((ex) =>
+    h('button', { class: 'tag link', type: 'button', onclick: () => { input.value = ex; input.focus(); } }, ex)));
+  let ctrl: AbortController | null = null;
+  const form = h('form', { class: 'clone' }, input, examples, bar, status, h('div', { class: 'dialog-actions' }, go));
+  const dispose = showPanel('Clone from GitHub', form);
+  const origDispose = dispose;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!parseGitHub(input.value)) { status.textContent = 'Enter a repository like "owner/repo" or a github.com URL.'; status.classList.add('dialog-error'); return; }
+    status.classList.remove('dialog-error');
+    go.disabled = true; input.disabled = true; bar.hidden = false;
+    ctrl = new AbortController();
+    try {
+      const r = await cloneGitHub(input.value, (p) => {
+        status.textContent = p.total ? `${p.done} / ${p.total}  ${p.message}` : p.message;
+        (bar.firstChild as HTMLElement).style.width = p.total ? `${(p.done / p.total) * 100}%` : '8%';
+      }, ctrl.signal);
+      origDispose();
+      if (r.skipped) toast(`Skipped ${r.skipped} binary, oversized or extra file(s).`);
+      if (r.truncated) toast('This repository is very large; GitHub returned a partial file list.', 'error');
+      onOpen(r.project, ['README.md', 'index.html', 'main.py', 'src/main.ts', 'src/index.js'].filter((f) => f in r.project.files).slice(0, 1));
+    } catch (err) {
+      status.textContent = (err as Error).name === 'AbortError' ? 'Cancelled.' : (err as Error).message;
+      status.classList.add('dialog-error');
+      go.disabled = false; input.disabled = false; bar.hidden = true;
+    }
+  });
+  requestAnimationFrame(() => input.focus());
 }
 
 function action(ic: string, title: string, sub: string, run: () => void) {

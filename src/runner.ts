@@ -1,6 +1,6 @@
 import { ws } from './workspace';
 import { transpile } from './monaco';
-import { extname, mimeOf } from './fs';
+import { extname, mimeOf, isImagePath, dataUrlToBlob } from './fs';
 import { log, markerCounts, consoleWrite } from './ui/panels';
 import { settings } from './settings';
 
@@ -105,7 +105,7 @@ function blobBuild(outputs: Record<string, string>, page: string) {
         return u ? `${attr}=${q}${u}${q}` : m;
       });
     }
-    const u = URL.createObjectURL(new Blob([content], { type: mimeOf(path) }));
+    const u = URL.createObjectURL(isImagePath(path) && content.startsWith('data:') ? dataUrlToBlob(content) : new Blob([content], { type: mimeOf(path) }));
     blobUrls.push(u);
     urls.set(path, u);
     visiting.delete(path);
@@ -157,7 +157,8 @@ export async function build(): Promise<string | null> {
     const cache = await caches.open(CACHE);
     for (const req of await cache.keys()) if (req.url.startsWith(root.href)) await cache.delete(req);
     for (const [path, content] of Object.entries(outputs)) {
-      await cache.put(new URL(encodeURI(path), root).href, new Response(content, { headers: { 'Content-Type': mimeOf(path), 'Cache-Control': 'no-store' } }));
+      const body = isImagePath(path) && content.startsWith('data:') ? dataUrlToBlob(content) : content;
+      await cache.put(new URL(encodeURI(path), root).href, new Response(body, { headers: { 'Content-Type': mimeOf(path), 'Cache-Control': 'no-store' } }));
     }
     url = new URL(encodeURI(page), root).href + `?v=${Date.now()}`;
   } else {

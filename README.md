@@ -22,7 +22,9 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Error List** | Live diagnostics across files (renaming an export updates errors in the files that import it), filterable by severity or file. Click a row to jump to the error |
 | **Projects** | Ten templates (Python Script, Web App, TypeScript Web App, React App (TSX), Vue App, Tailwind Landing Page, Three.js 3D Scene, Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent |
 | **Local folders** | Open a folder from disk and edit it in place (File System Access API, Chromium browsers) |
-| **Import / export** | Import a `.zip` (GitHub downloads work) or download any project as a `.zip` |
+| **Clone from GitHub** | Paste `owner/repo` or any github.com URL, including a subfolder (`/tree/main/docs`), to open a public repository with images included |
+| **Images** | PNG, JPEG, GIF, WebP, AVIF and ICO files are stored, previewed with zoom, served to your app, and round-trip through zip and local folders |
+| **Import / export** | Import a `.zip` or download any project as a `.zip` |
 | **Solution Explorer** | Create, rename, delete, drag to move, drop files in from your OS, filter, keyboard navigation |
 | **Productivity** | Command palette (`Ctrl+Shift+P`), Go to File (`Ctrl+P`), Go to Line (`Ctrl+G`), Find in Files (`Ctrl+Shift+F`), tab drag-reorder, resizable and persisted layout |
 | **Preview** | Responsive device sizes (full, tablet, phone), open in a new tab, reload |

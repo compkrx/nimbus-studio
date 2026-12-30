@@ -39,7 +39,7 @@ export function createTerminal() {
   };
   const isDir = (p: string) => p === '' || ws.isFolder(p);
   const isFile = (p: string) => !!ws.project && p in ws.project.files;
-  const read = (p: string) => ws.model(p)?.getValue() ?? ws.project?.files[p] ?? '';
+  const read = (p: string) => (/\.(png|jpe?g|gif|webp|ico|bmp|avif)$/i.test(p) ? `[binary image, ${ws.project?.files[p]?.length ?? 0} bytes as data URL]` : ws.model(p)?.getValue() ?? ws.project?.files[p] ?? '');
   const children = (dir: string) => {
     const names = new Map<string, boolean>();
     const prefix = dir ? dir + '/' : '';

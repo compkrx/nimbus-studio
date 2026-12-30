@@ -2,6 +2,7 @@ import { h, icon, clear } from '../dom';
 import { monaco } from '../monaco';
 import { ws } from '../workspace';
 import { createTerminal } from './terminal';
+import { formatBytesSafe } from '../fs';
 
 export type PanelTab = 'errors' | 'output' | 'console' | 'terminal';
 
@@ -202,7 +203,10 @@ export function createProperties() {
     const path = ws.selected;
     const rows: [string, string][] = [];
     let title = '';
-    if (path && path in p.files) {
+    if (path && path in p.files && /\.(png|jpe?g|gif|webp|ico|bmp|avif)$/i.test(path)) {
+      title = 'Image Properties';
+      rows.push(['Name', path.split('/').pop()!], ['Full Path', path], ['Type', p.files[path].slice(5, p.files[path].indexOf(';')) || 'image'], ['Size', formatBytesSafe(p.files[path])]);
+    } else if (path && path in p.files) {
       const m = ws.model(path);
       const text = m?.getValue() ?? p.files[path];
       title = 'File Properties';

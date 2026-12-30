@@ -243,6 +243,20 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   tabStrip.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { tabStrip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
   tabStrip.addEventListener('dblclick', (e) => e.target === tabStrip && newFile());
 
+  const closedTabs: string[] = [];
+  function reopenClosed() {
+    while (closedTabs.length) {
+      const p = closedTabs.pop()!;
+      if (ws.project && p in ws.project.files && !ws.tabs.includes(p)) { ws.openFile(p); return; }
+    }
+    toast('No recently closed tabs.');
+  }
+  function cycleTab(dir: 1 | -1) {
+    if (!ws.tabs.length) return;
+    const i = ws.active ? ws.tabs.indexOf(ws.active) : -1;
+    ws.openFile(ws.tabs[(i + dir + ws.tabs.length) % ws.tabs.length]);
+  }
+
   async function closeTab(path: string) {
     if (ws.isDirty(path)) {
       const r = await confirm('Save changes?', `Do you want to save the changes you made to ${basename(path)}?`, ['Save', "Don't Save", 'Cancel']);
@@ -251,6 +265,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       else return false;
     }
     viewStates.delete(path);
+    closedTabs.push(path);
+    if (closedTabs.length > 30) closedTabs.shift();
     ws.closeTab(path);
     return true;
   }
@@ -516,7 +532,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const cursorPos = h('button', { class: 'status-item btn-link', title: 'Go to Line (Ctrl+G)', onclick: () => commands.run('edit.goToLine') });
   const indent = h('span', { class: 'status-item' });
   const eol = h('span', { class: 'status-item' });
-  const lang = h('span', { class: 'status-item' });
+  const lang = h('button', { class: 'status-item btn-link', title: 'Change Language Mode', onclick: () => pickLanguage() });
   const source = h('span', { class: 'status-item' });
   const status = h('footer', { class: 'statusbar' },
     statusText, problems, h('span', { class: 'spacer' }), cursorPos, indent, h('span', { class: 'status-item' }, 'UTF-8'), eol, lang, source);
@@ -570,6 +586,11 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'file.delete', category: 'File', title: 'Delete', icon: 'trash', enabled: () => !!target(), run: () => target() && remove(target()!) },
     { id: 'file.reload', category: 'File', title: 'Reload Folder from Disk', icon: 'refresh', enabled: () => !!ws.project?.handle, run: reload },
     { id: 'file.closeTab', category: 'File', title: 'Close Tab', icon: 'close', key: 'Alt+W', enabled: hasFile, run: () => ws.active && closeTab(ws.active) },
+    { id: 'file.reopenClosed', category: 'File', title: 'Reopen Closed Tab', icon: 'history', key: 'Alt+Shift+T', run: reopenClosed },
+    { id: 'view.nextTab', category: 'View', title: 'Next Tab', key: 'Alt+]', run: () => cycleTab(1) },
+    { id: 'view.prevTab', category: 'View', title: 'Previous Tab', key: 'Alt+[', run: () => cycleTab(-1) },
+    ...Array.from({ length: 9 }, (_, i) => ({ id: `view.tab${i + 1}`, title: `Go to Tab ${i + 1}`, key: `Alt+${i + 1}`, run: () => { const t = i === 8 ? ws.tabs.at(-1) : ws.tabs[i]; if (t) ws.openFile(t); } })),
+    { id: 'edit.language', category: 'Edit', title: 'Change Language Mode…', icon: 'symbol-keyword', enabled: () => !!editor.getModel(), run: pickLanguage },
     { id: 'file.closeAll', category: 'File', title: 'Close All Tabs', icon: 'close-all', run: () => closeMany([...ws.tabs]) },
     { id: 'file.closeProject', category: 'File', title: 'Close Project', icon: 'home', run: () => closeProject(false) },
     { id: 'edit.undo', category: 'Edit', title: 'Undo', icon: 'discard', label: 'Ctrl+Z', enabled: hasFile, run: editorAction('undo') },
@@ -617,6 +638,26 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'tools.resetLayout', category: 'Window', title: 'Reset Window Layout', icon: 'layout', run: () => setLayout({ ...DEFAULT_LAYOUT }) },
     { id: 'help.about', category: 'Help', title: 'About Nimbus Studio', icon: 'info', run: about },
   );
+
+  function pickLanguage() {
+    const model = editor.getModel();
+    if (!model) return;
+    const langs = monaco.languages.getLanguages().filter((l) => l.aliases?.length).map((l) => ({ id: l.id, name: l.aliases![0] }));
+    langs.sort((a, b) => a.name.localeCompare(b.name));
+    const input = h('input', { class: 'input', placeholder: `Current: ${model.getLanguageId()}. Type to filter`, spellcheck: 'false' });
+    const list = h('div', { class: 'lang-list' });
+    const draw = () => {
+      const q = input.value.toLowerCase();
+      list.replaceChildren(...langs.filter((l) => !q || l.name.toLowerCase().includes(q) || l.id.includes(q)).map((l) =>
+        h('button', { class: `find-hit lang ${l.id === model.getLanguageId() ? 'on' : ''}`, onclick: () => { monaco.editor.setModelLanguage(model, l.id); dispose(); drawStatus(); } },
+          h('span', {}, l.name), h('span', { class: 'muted' }, l.id))));
+    };
+    input.addEventListener('input', draw);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') (list.firstChild as HTMLButtonElement | null)?.click(); });
+    const dispose = showPanel('Change Language Mode', h('div', { class: 'find' }, input, list));
+    draw();
+    requestAnimationFrame(() => input.focus());
+  }
 
   async function saveActive() {
     const path = ws.active;
@@ -679,7 +720,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   // ---------- menus ----------
   const MENUS: [string, (string | '-')[]][] = [
-    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.cloneGitHub', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
+    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.cloneGitHub', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.reopenClosed', 'file.closeAll', 'file.closeProject']],
     ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
     ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.split', 'view.zen', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
     ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],

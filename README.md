@@ -31,7 +31,7 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Zen mode** | `Shift+Alt+Z`: full-screen editor with no chrome |
 | **Mobile** | On phones the Solution Explorer becomes a drawer, the preview goes full screen, and a menu button opens every command |
 | **Preview** | Responsive device sizes (full, tablet, phone), open in a new tab, reload |
-| **Fast start** | The start window loads ~40 KB gzipped; the editor (~1 MB) is fetched in the background. Installable as an app |
+| **Fast start, offline** | The start window loads ~40 KB gzipped; the editor (~1 MB) is fetched in the background. After the first visit the app works offline, and it's installable as an app |
 | **Settings** | Dark and light themes, font size, tab size, word wrap, minimap, auto save, format on save |
 
 ## Getting started
@@ -56,7 +56,10 @@ The build is fully static, so you can host `dist/` anywhere that serves over HTT
 | Run / Run in new tab / Stop | `F5` / `Ctrl+F5` / `Shift+F5` |
 | Find in files | `Ctrl+Shift+F` |
 | New file | `Alt+N` |
-| Close tab | `Alt+W` |
+| Close tab / reopen closed tab | `Alt+W` / `Alt+Shift+T` |
+| Next / previous tab, tab N | `Alt+]` / `Alt+[`, `Alt+1`…`Alt+9` |
+| Split editor | `Ctrl+\` |
+| Zen mode | `Shift+Alt+Z` |
 | Toggle bottom panel | `Ctrl+J` |
 | Terminal | ``Ctrl+` `` |
 | Console | `Ctrl+Shift+Y` |

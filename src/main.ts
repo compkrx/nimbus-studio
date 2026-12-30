@@ -57,3 +57,18 @@ async function boot() {
   goHome();
 }
 void boot();
+
+// Offline support (production only, so dev builds never serve stale code).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js', { scope: './' }).then((reg) => {
+    reg.addEventListener('updatefound', () => {
+      const sw = reg.installing;
+      sw?.addEventListener('statechange', () => {
+        if (sw.state === 'activated' && !localStorage.getItem('nimbus:offline-ready')) {
+          localStorage.setItem('nimbus:offline-ready', '1');
+          toast('Nimbus Studio now works offline.', 'ok');
+        }
+      });
+    });
+  }).catch(() => { /* blocked (private mode, embedded browser): online-only is fine */ });
+}

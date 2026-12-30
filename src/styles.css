@@ -658,3 +658,6 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
   .start-recent { min-height: 260px; }
   .dialog { padding: 16px; }
 }
+.lang-list { display: flex; flex-direction: column; overflow: auto; max-height: 50vh; }
+.find-hit.lang { grid-template-columns: 1fr auto; padding-left: 8px; }
+.find-hit.lang.on { background: var(--accent-soft); }

@@ -69,6 +69,60 @@ monaco.editor.defineTheme('nimbus-light', {
   },
 });
 
+/**
+ * Monaco only re-checks a model when that model changes, so errors that depend on other
+ * files go stale (right after a project opens, or after editing an exported type).
+ * This asks the running TS worker for fresh diagnostics for every TS/JS model and
+ * replaces their markers. Unlike changing the defaults, it doesn't restart the worker.
+ */
+let revalidateTimer: number | undefined;
+export function revalidateAll(delay = 400) {
+  clearTimeout(revalidateTimer);
+  revalidateTimer = window.setTimeout(() => void revalidateNow(), delay);
+}
+
+function flatten(msg: string | { messageText: string; next?: any[] }, indent = 0): string {
+  if (typeof msg === 'string') return msg;
+  let out = msg.messageText;
+  for (const n of msg.next ?? []) out += '\n' + '  '.repeat(indent + 1) + flatten(n, indent + 1);
+  return out;
+}
+
+async function revalidateNow() {
+  for (const lang of ['typescript', 'javascript'] as const) {
+    const models = monaco.editor.getModels().filter((m) => m.getLanguageId() === lang && !m.isDisposed());
+    if (!models.length) continue;
+    try {
+      const getWorker = lang === 'typescript' ? await ts.getTypeScriptWorker() : await ts.getJavaScriptWorker();
+      const opts = (lang === 'typescript' ? ts.typescriptDefaults : ts.javascriptDefaults).getDiagnosticsOptions();
+      const ignore = new Set(opts.diagnosticCodesToIgnore ?? []);
+      for (const model of models) {
+        const worker = await getWorker(model.uri);
+        const uri = model.uri.toString();
+        const [syn, sem] = await Promise.all([
+          opts.noSyntaxValidation ? [] : worker.getSyntacticDiagnostics(uri),
+          opts.noSemanticValidation ? [] : worker.getSemanticDiagnostics(uri),
+        ]);
+        if (model.isDisposed()) continue;
+        const markers = [...syn, ...sem].filter((d: any) => !ignore.has(d.code)).map((d: any) => {
+          const start = model.getPositionAt(d.start ?? 0);
+          const end = model.getPositionAt((d.start ?? 0) + (d.length ?? 0));
+          return {
+            severity: d.category === 1 ? monaco.MarkerSeverity.Error : d.category === 0 ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Info,
+            startLineNumber: start.lineNumber, startColumn: start.column,
+            endLineNumber: end.lineNumber, endColumn: end.column,
+            message: flatten(d.messageText), code: String(d.code),
+            tags: d.reportsUnnecessary ? [monaco.MarkerTag.Unnecessary] : d.reportsDeprecated ? [monaco.MarkerTag.Deprecated] : [],
+          };
+        });
+        monaco.editor.setModelMarkers(model, lang, markers);
+      }
+    } catch {
+      /* worker not ready yet; the next edit will try again */
+    }
+  }
+}
+
 /** Compile a TS/TSX/JSX model to JavaScript using Monaco's TypeScript worker. */
 export async function transpile(model: monaco.editor.ITextModel): Promise<string> {
   const lang = model.getLanguageId();
@@ -80,3 +134,4 @@ export async function transpile(model: monaco.editor.ITextModel): Promise<string
 }
 
 export { monaco };
+if (import.meta.env.DEV) (window as any).monaco = monaco;

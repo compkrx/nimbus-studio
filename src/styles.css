@@ -565,3 +565,11 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
   .workbench { grid-template-columns: minmax(0, 1fr) !important; }
   .right, .workbench > .splitter.x { display: none !important; }
 }
+
+/* loading */
+.loading { height: 100%; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--muted); }
+.spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--accent-soft); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+.crumb-action { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--accent-2); cursor: pointer; font-size: 12px; padding: 0 6px; border-radius: 3px; }
+.crumb-action:hover { background: var(--hover); }
+.share { display: flex; flex-direction: column; gap: 10px; }
+.share .input { font-size: 12px; }

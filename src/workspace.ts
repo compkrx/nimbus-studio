@@ -1,4 +1,4 @@
-import { monaco } from './monaco';
+import { monaco, revalidateAll } from './monaco';
 import {
   type Project, saveProject, ancestors, basename, dirname, languageOf,
   writeDiskFile, removeDiskEntry, makeDiskDir, ensurePermission,
@@ -6,7 +6,7 @@ import {
 import { settings } from './settings';
 import { debounce } from './dom';
 
-type EventName = 'project' | 'tree' | 'tabs' | 'active' | 'dirty' | 'select' | 'status';
+type EventName = 'project' | 'tree' | 'tabs' | 'active' | 'dirty' | 'select' | 'status' | 'saved';
 
 class Workspace {
   project: Project | null = null;
@@ -29,6 +29,7 @@ class Workspace {
     this.bus = new EventTarget();
   }
   emit(name: EventName, detail?: any) {
+    if (name === 'tree' || name === 'project') revalidateAll();
     this.bus.dispatchEvent(new CustomEvent(name, { detail }));
   }
   status(text: string, kind: 'info' | 'busy' | 'ok' | 'error' = 'info') {
@@ -66,8 +67,17 @@ class Workspace {
     return this.project ? Object.keys(this.project.files).sort() : [];
   }
 
+  /** Models live under /<project id>/ so a closed project's models never collide with the next one's in the TS worker. */
   uri(path: string) {
-    return monaco.Uri.file('/' + path);
+    return monaco.Uri.file(`/${this.project!.id}/${path}`);
+  }
+
+  /** Project-relative path for a model URI, or null if it belongs to no open file. */
+  pathOf(uri: monaco.Uri) {
+    const prefix = `/${this.project?.id}/`;
+    if (!this.project || !uri.path.startsWith(prefix)) return null;
+    const path = uri.path.slice(prefix.length);
+    return this.models.has(path) ? path : null;
   }
 
   private createModel(path: string, content: string) {
@@ -76,8 +86,10 @@ class Workspace {
     this.models.set(path, model);
     this.savedVersion.set(path, model.getAlternativeVersionId());
     const autosave = debounce(() => this.isDirty(path) && void this.save(path), 800);
+    const scripty = /^(typescript|javascript)$/.test(model.getLanguageId());
     this.subs.set(path, model.onDidChangeContent(() => {
       this.emit('dirty', path);
+      if (scripty) revalidateAll(800);
       if (settings.autoSave) autosave();
     }));
     return model;
@@ -160,6 +172,7 @@ class Workspace {
     this.savedVersion.set(path, version);
     this.persist();
     this.emit('dirty', path);
+    this.emit('saved', path);
   }
 
   async saveAll() {
@@ -195,6 +208,7 @@ class Workspace {
     this.createModel(path, content);
     this.persist();
     this.emit('tree');
+    this.emit('saved', path);
     this.openFile(path);
   }
 

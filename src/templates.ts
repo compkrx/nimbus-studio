@@ -143,6 +143,100 @@ export function createCounter(onChange: (value: number) => void): Counter {
     },
   },
   {
+    id: 'react',
+    name: 'React App (TSX)',
+    description: 'React 19 with TypeScript and JSX, loaded from a CDN via an import map. No build tools needed.',
+    icon: 'symbol-misc',
+    tags: ['React', 'TypeScript', 'JSX'],
+    open: ['src/App.tsx', 'src/main.tsx'],
+    files: {
+      'index.html': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>React App</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@19",
+        "react-dom/client": "https://esm.sh/react-dom@19/client"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="src/main.tsx"></script>
+</body>
+</html>
+`,
+      'style.css': webCss.replace('.card {', '#root .card {'),
+      'src/main.tsx': `import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { App } from './App';
+
+createRoot(document.getElementById('root')!).render(<App />);
+`,
+      'src/App.tsx': `import React, { useState } from 'react';
+
+export function App() {
+  const [count, setCount] = useState(0);
+  const [todos, setTodos] = useState<string[]>(['Edit src/App.tsx', 'Save to see live reload']);
+  const [text, setText] = useState('');
+
+  function add(e: React.FormEvent) {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setTodos([...todos, text.trim()]);
+    setText('');
+  }
+
+  return (
+    <main className="card">
+      <h1>React App</h1>
+      <button onClick={() => setCount(count + 1)}>Clicked {count} times</button>
+      <form onSubmit={add} style={{ marginTop: 24, display: 'flex', gap: 8 }}>
+        <input value={text} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setText(e.target.value)} placeholder="Add a todo" />
+        <button type="submit">Add</button>
+      </form>
+      <ul style={{ textAlign: 'left' }}>
+        {todos.map((t, i) => (
+          <li key={i}>{t}</li>
+        ))}
+      </ul>
+    </main>
+  );
+}
+`,
+      'src/cdn.d.ts': `// Loose types for packages loaded from the CDN via the import map in index.html.
+// For full IntelliSense you could paste the real type definitions here instead.
+declare module 'react' {
+  const React: any;
+  export default React;
+  export const useState: <T>(initial: T) => [T, (value: T) => void];
+  export const useEffect: (effect: () => void | (() => void), deps?: unknown[]) => void;
+  export const useRef: <T>(initial: T) => { current: T };
+  export const useMemo: <T>(factory: () => T, deps: unknown[]) => T;
+  export type ReactNode = any;
+}
+declare module 'react-dom/client' {
+  export const createRoot: (el: Element) => { render(node: any): void };
+}
+declare namespace React {
+  type FormEvent = { preventDefault(): void };
+  type ChangeEvent<T = Element> = { target: T };
+}
+declare namespace JSX {
+  interface IntrinsicElements {
+    [name: string]: any;
+  }
+}
+`,
+    },
+  },
+  {
     id: 'console',
     name: 'Console App (TypeScript)',
     description: 'No UI, just code. Output goes to the Console panel, like a terminal program.',

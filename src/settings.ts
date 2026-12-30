@@ -7,6 +7,7 @@ export interface Settings {
   autoSave: boolean;
   formatOnSave: boolean;
   saveBeforeRun: boolean;
+  liveReload: boolean;
 }
 
 const KEY = 'nimbus:settings';
@@ -19,6 +20,7 @@ const DEFAULTS: Settings = {
   autoSave: false,
   formatOnSave: false,
   saveBeforeRun: true,
+  liveReload: true,
 };
 
 let stored: Partial<Settings> = {};

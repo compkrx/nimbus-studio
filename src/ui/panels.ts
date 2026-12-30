@@ -34,7 +34,7 @@ export const consoleCounts = () => ({
 
 // ---------- Errors ----------
 export function markerCounts() {
-  const markers = monaco.editor.getModelMarkers({}).filter((m) => ws.models.has(m.resource.path.slice(1)));
+  const markers = monaco.editor.getModelMarkers({}).filter((m) => ws.pathOf(m.resource) !== null);
   return {
     errors: markers.filter((m) => m.severity === monaco.MarkerSeverity.Error).length,
     warnings: markers.filter((m) => m.severity === monaco.MarkerSeverity.Warning).length,
@@ -75,7 +75,7 @@ export function createBottomPanel(opts: { reveal: (path: string, line: number, c
       toggle('file', 'Current file only', onlyCurrent, (v) => { onlyCurrent = v; drawErrors(); }));
     clear(errorsView);
     const shown = markers.filter((m) => {
-      const path = m.resource.path.slice(1);
+      const path = ws.pathOf(m.resource)!;
       if (onlyCurrent && path !== ws.active) return false;
       if (m.severity === monaco.MarkerSeverity.Error) return showErrors;
       if (m.severity === monaco.MarkerSeverity.Warning) return showWarnings;
@@ -84,7 +84,7 @@ export function createBottomPanel(opts: { reveal: (path: string, line: number, c
     if (!shown.length) { errorsView.append(h('div', { class: 'panel-empty muted' }, icon('pass', 'c-green'), ' No problems found.')); return; }
     errorsView.append(h('div', { class: 'err-row head' }, h('span', {}, ''), h('span', {}, 'Code'), h('span', {}, 'Description'), h('span', {}, 'File'), h('span', {}, 'Line')));
     for (const m of shown) {
-      const path = m.resource.path.slice(1);
+      const path = ws.pathOf(m.resource)!;
       const sev = m.severity === monaco.MarkerSeverity.Error ? ['error', 'c-red'] : m.severity === monaco.MarkerSeverity.Warning ? ['warning', 'c-yellow'] : ['info', 'c-blue'];
       const code = typeof m.code === 'object' ? m.code?.value : m.code;
       errorsView.append(h('div', { class: 'err-row', tabindex: 0, onclick: () => opts.reveal(path, m.startLineNumber, m.startColumn), onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && opts.reveal(path, m.startLineNumber, m.startColumn) },

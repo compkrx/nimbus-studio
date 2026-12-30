@@ -46,9 +46,9 @@ function entryPoint() {
   if (active && extname(active) === 'html') return { html: active };
   const html = files.find((f) => extname(f) === 'html');
   if (html) return { html };
-  const isScript = (f: string) => ['js', 'mjs', 'ts', 'tsx', 'jsx'].includes(extname(f));
+  const isScript = (f: string) => ['js', 'mjs', 'ts', 'tsx', 'jsx'].includes(extname(f)) && !f.endsWith('.d.ts');
   const script = (active && isScript(active) ? active : null)
-    ?? ['main.ts', 'main.js', 'index.ts', 'index.js', 'src/main.ts', 'src/index.ts', 'src/main.js', 'src/index.js', 'app.js'].find((f) => files.includes(f))
+    ?? ['main.ts', 'main.js', 'index.ts', 'index.js', 'src/main.ts', 'src/index.ts', 'src/main.js', 'src/index.js', 'app.js', 'main.tsx', 'src/main.tsx', 'src/index.tsx'].find((f) => files.includes(f))
     ?? files.find(isScript);
   return script ? { script } : null;
 }
@@ -57,7 +57,7 @@ const RUNNER_PAGE = '__nimbus_run__.html';
 let warnedFallback = false;
 let blobUrls: string[] = [];
 
-const isScriptPath = (p: string) => /\.(m?js|jsx|tsx?|mts)$/i.test(p);
+const isScriptPath = (p: string) => /\.(m?js|jsx|tsx?|mts)$/i.test(p) && !/\.d\.ts$/i.test(p);
 
 function resolveRef(from: string, spec: string, files: Record<string, string>) {
   if (/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(spec)) return null; // absolute URL or fragment

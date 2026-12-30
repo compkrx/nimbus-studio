@@ -15,6 +15,8 @@ export interface Project extends ProjectMeta {
   files: Record<string, string>;
   folders: string[];
   handle?: FileSystemDirectoryHandle;
+  /** false for projects imported from someone else's share link until the user agrees to run them */
+  trusted?: boolean;
 }
 
 const INDEX = 'nimbus:index';

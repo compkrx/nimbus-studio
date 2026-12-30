@@ -3,9 +3,11 @@ import { monaco } from '../monaco';
 import { ws } from '../workspace';
 import * as commands from '../commands';
 import { settings, updateSettings, onSettings } from '../settings';
-import { fileIcon, basename } from '../fs';
+import { fileIcon, basename, extname, saveProject } from '../fs';
+import { marked } from 'marked';
 import { build } from '../runner';
 import { downloadZip, pickFolder, pickZip } from '../projects';
+import { createShareLink, MAX_LINK } from '../share';
 import { createExplorer, newFile, newFolder, rename, remove, reload } from './explorer';
 import { createBottomPanel, createProperties, consoleWrite, consoleClear, markerCounts, log, type PanelTab } from './panels';
 import { openPalette } from './palette';
@@ -80,6 +82,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       const [ic, color] = last ? fileIcon(path) : ['folder', 'c-folder'];
       breadcrumbs.append(h('span', { class: 'crumb', onclick: () => { if (!last) { const dir = parts.slice(0, i + 1).join('/'); ws.expanded.add(dir); ws.select(dir); } } }, icon(ic, color), p));
     });
+    if (extname(path) === 'md') breadcrumbs.append(h('button', { class: 'crumb-action', title: 'Open Markdown Preview (Ctrl+Alt+V)', onclick: () => openMarkdownPreview(path) }, icon('open-preview'), 'Preview'));
   }
 
   function drawWelcome() {
@@ -176,7 +179,37 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     else if (e.data.__nimbus === 'clear') consoleClear();
   });
 
-  async function runApp(external = false) {
+  let building = false, rebuildQueued = false;
+  const liveReload = debounce(async () => {
+    if (!settings.liveReload || !currentUrl || !layout.preview) return;
+    if (building) { rebuildQueued = true; return; }
+    await runApp(false, true);
+  }, 250);
+
+  async function runApp(external = false, quiet = false) {
+    if (building && !external) { rebuildQueued = true; return; }
+    building = true;
+    try { await runAppInner(external, quiet); } finally {
+      building = false;
+      if (rebuildQueued) { rebuildQueued = false; liveReload(); }
+    }
+  }
+
+  async function confirmTrust() {
+    const p = ws.project;
+    if (!p || p.trusted !== false) return true;
+    const r = await confirm('Run code from a share link?', `"${p.name}" was opened from a link someone shared. Running it executes its code on this site, where it could read or change your other Nimbus projects. Only run projects from people you trust.`, ['Run', 'Cancel'], true);
+    if (r !== 'Run') return false;
+    p.trusted = true;
+    void saveProject(p);
+    return true;
+  }
+
+  async function runAppInner(external: boolean, quiet: boolean) {
+    if (!(await confirmTrust())) return;
+    mdPath = null;
+    iframe.removeAttribute('sandbox');
+    iframe.removeAttribute('srcdoc');
     const ext = external ? window.open('about:blank', '_blank') : null;
     ws.status('Building…', 'busy');
     try {
@@ -188,13 +221,38 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       previewUrl.textContent = url.startsWith('blob:') ? `/${ws.files.includes('index.html') ? 'index.html' : '__nimbus_run__.html'} (blob)` : url.replace(/^.*\/preview\/[^/]+\//, '/').replace(/\?v=\d+$/, '');
       iframe.src = url;
       setLayout({ preview: true });
-      if (previewUrl.textContent.startsWith('/__nimbus_run__.html')) show('console');
+      if (!quiet && previewUrl.textContent.startsWith('/__nimbus_run__.html')) show('console');
     } catch (e) {
       ext?.close();
       log(String((e as Error).stack ?? e), 'error');
       ws.status('Build failed', 'error');
       show('output');
     }
+  }
+
+  // ---------- markdown preview ----------
+  let mdPath: string | null = null;
+  const mdCss = `body{font:15px/1.65 system-ui,sans-serif;max-width:820px;margin:0 auto;padding:28px 32px;color:#24242e;background:#fff}
+    @media (prefers-color-scheme:dark){body{color:#dcdce6;background:#17171d}a{color:#9d8fff}code,pre{background:#ffffff10!important}th,td{border-color:#ffffff22!important}}
+    h1,h2{border-bottom:1px solid #8883;padding-bottom:.3em}code{font:13px 'Cascadia Code',Consolas,monospace;background:#0000000d;padding:2px 5px;border-radius:4px}
+    pre{background:#0000000d;padding:14px;border-radius:6px;overflow:auto}pre code{background:none;padding:0}img{max-width:100%}
+    blockquote{margin:0;padding:0 1em;border-left:4px solid #7c6cff66;color:#888}table{border-collapse:collapse}th,td{border:1px solid #ddd;padding:6px 12px}a{color:#5b4be0}`;
+  function renderMarkdown() {
+    if (!mdPath) return;
+    const m = ws.model(mdPath);
+    if (!m) return;
+    const body = marked.parse(m.getValue(), { async: false }) as string;
+    iframe.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox'); // no scripts: shared projects can't run code here
+    iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank"><style>${mdCss}</style></head><body>${body}</body></html>`;
+  }
+  const renderMarkdownSoon = debounce(renderMarkdown, 200);
+  function openMarkdownPreview(path = ws.active) {
+    if (!path || extname(path) !== 'md') { toast('Open a Markdown (.md) file first.'); return; }
+    mdPath = path;
+    currentUrl = null;
+    previewUrl.textContent = `${path} (Markdown)`;
+    renderMarkdown();
+    setLayout({ preview: true });
   }
 
   // ---------- panels ----------
@@ -318,6 +376,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'file.save', category: 'File', title: 'Save', icon: 'save', key: 'Ctrl+S', enabled: hasFile, run: () => saveActive() },
     { id: 'file.saveAll', category: 'File', title: 'Save All', icon: 'save-all', key: 'Ctrl+Shift+S', run: async () => { await ws.saveAll(); ws.status('All files saved', 'ok'); } },
     { id: 'file.revert', category: 'File', title: 'Revert File', icon: 'discard', enabled: hasFile, run: () => ws.active && ws.revert(ws.active) },
+    { id: 'file.share', category: 'File', title: 'Copy Share Link', icon: 'link', run: shareProject },
     { id: 'file.download', category: 'File', title: 'Download as .zip', icon: 'cloud-download', run: () => ws.project && downloadZip(ws.project) },
     { id: 'file.rename', category: 'File', title: 'Rename…', icon: 'edit', enabled: () => !!target(), run: () => target() && rename(target()!) },
     { id: 'file.delete', category: 'File', title: 'Delete', icon: 'trash', enabled: () => !!target(), run: () => target() && remove(target()!) },
@@ -355,9 +414,10 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'view.zoomOut', category: 'View', title: 'Zoom Out', icon: 'zoom-out', key: 'Ctrl+-', run: () => updateSettings({ fontSize: Math.max(9, settings.fontSize - 1) }) },
     { id: 'view.zoomReset', category: 'View', title: 'Reset Zoom', key: 'Ctrl+0', run: () => updateSettings({ fontSize: 14 }) },
     { id: 'view.theme', category: 'View', title: 'Toggle Light/Dark Theme', icon: 'color-mode', run: () => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' }) },
+    { id: 'view.markdown', category: 'View', title: 'Open Markdown Preview', icon: 'open-preview', key: 'Ctrl+Alt+V', enabled: () => !!ws.active && extname(ws.active) === 'md', run: () => openMarkdownPreview() },
     { id: 'build.run', category: 'Debug', title: 'Start', icon: 'play', key: 'F5', enabled: hasProject, run: () => runApp() },
     { id: 'build.runExternal', category: 'Debug', title: 'Start in New Browser Tab', icon: 'link-external', key: 'Ctrl+F5', enabled: hasProject, run: () => runApp(true) },
-    { id: 'build.stop', category: 'Debug', title: 'Stop', icon: 'debug-stop', key: 'Shift+F5', run: () => { iframe.src = 'about:blank'; currentUrl = null; previewUrl.textContent = 'Not running'; setLayout({ preview: false }); ws.status('Stopped'); } },
+    { id: 'build.stop', category: 'Debug', title: 'Stop', icon: 'debug-stop', key: 'Shift+F5', run: () => { mdPath = null; iframe.removeAttribute('srcdoc'); iframe.src = 'about:blank'; currentUrl = null; previewUrl.textContent = 'Not running'; setLayout({ preview: false }); ws.status('Stopped'); } },
     { id: 'build.clearConsole', category: 'Debug', title: 'Clear Console', icon: 'clear-all', run: consoleClear },
     { id: 'tools.settings', category: 'Tools', title: 'Options…', icon: 'settings-gear', key: 'Ctrl+,', run: openSettings },
     { id: 'tools.shortcuts', category: 'Help', title: 'Keyboard Shortcuts', icon: 'keyboard', run: openShortcuts },
@@ -375,6 +435,26 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     } catch (e) {
       toast((e as Error).message, 'error');
     }
+  }
+
+  async function shareProject() {
+    const p = ws.project;
+    if (!p) return;
+    await ws.saveAll();
+    const link = await createShareLink(p, ws.tabs);
+    if (link.length > MAX_LINK) { toast(`This project is too large to share as a link (${Math.round(link.length / 1024)} KB). Download it as a .zip instead.`, 'error'); return; }
+    const input = h('input', { class: 'input mono', value: link, readonly: true });
+    const copy = h('button', { class: 'btn primary' }, 'Copy link');
+    const doCopy = async () => {
+      try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied'; } catch { input.select(); document.execCommand('copy'); copy.textContent = 'Copied'; }
+    };
+    copy.onclick = doCopy;
+    showPanel('Share project', h('div', { class: 'share' },
+      h('p', { class: 'muted' }, `Anyone who opens this link gets their own copy of "${p.name}" (${Object.keys(p.files).length} files). The project lives entirely inside the link, so nothing is uploaded, and later edits aren't shared automatically.`),
+      h('div', { class: 'find-bar' }, input, copy),
+      h('p', { class: 'muted small' }, `${Math.round(link.length / 1024) || 1} KB link${link.length > 8000 ? '. Long links may be cut off by some chat apps; a .zip is safer for big projects.' : ''}`)));
+    requestAnimationFrame(() => input.select());
+    void doCopy();
   }
 
   async function closeProject(newProject: boolean) {
@@ -406,10 +486,10 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   // ---------- menus ----------
   const MENUS: [string, (string | '-')[]][] = [
-    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', '-', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
+    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
     ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
-    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.preview', 'view.togglePanel', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
-    ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.download']],
+    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
+    ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],
     ['Debug', ['build.run', 'build.runExternal', 'build.stop', '-', 'build.clearConsole']],
     ['Tools', ['view.palette', 'tools.settings']],
     ['Window', ['tools.resetLayout', 'file.closeAll']],
@@ -464,7 +544,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     tbtn('edit.undo'), tbtn('edit.redo'), h('span', { class: 'tb-sep' }),
     runBtn, tbtn('build.runExternal'), tbtn('build.stop'), h('span', { class: 'tb-sep' }),
     tbtn('edit.findInFiles'), tbtn('edit.format'), h('span', { class: 'spacer' }),
-    toggles.explorer, toggles.panel, toggles.preview, tbtn('view.theme'), tbtn('tools.settings'));
+    tbtn('file.share'), h('span', { class: 'tb-sep' }), toggles.explorer, toggles.panel, toggles.preview, tbtn('view.theme'), tbtn('tools.settings'));
   function updateToolbar() {
     for (const b of toolbar.querySelectorAll<HTMLButtonElement>('[data-cmd]')) {
       const c = commands.get(b.dataset.cmd!);
@@ -524,7 +604,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   function openSettings() {
     const row = (label: string, ctl: HTMLElement, help = '') => h('label', { class: 'setting' }, h('span', {}, h('span', { class: 'setting-name' }, label), help ? h('span', { class: 'muted small' }, help) : null), ctl);
-    const check = (k: 'wordWrap' | 'minimap' | 'autoSave' | 'formatOnSave' | 'saveBeforeRun') => h('input', { type: 'checkbox', checked: settings[k], onchange: (e: Event) => updateSettings({ [k]: (e.target as HTMLInputElement).checked }) });
+    const check = (k: 'wordWrap' | 'minimap' | 'autoSave' | 'formatOnSave' | 'saveBeforeRun' | 'liveReload') => h('input', { type: 'checkbox', checked: settings[k], onchange: (e: Event) => updateSettings({ [k]: (e.target as HTMLInputElement).checked }) });
     const select = (k: 'theme' | 'tabSize' | 'fontSize', opts: [string, string][]) => {
       const s = h('select', { class: 'input', onchange: () => updateSettings({ [k]: k === 'theme' ? s.value : Number(s.value) } as any) }, opts.map(([v, l]) => h('option', { value: v, selected: String(settings[k]) === v }, l)));
       return s;
@@ -538,6 +618,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       row('Auto save', check('autoSave'), 'Save files shortly after you stop typing'),
       row('Format on save', check('formatOnSave')),
       row('Save all files before running', check('saveBeforeRun'), 'When off, unsaved editor contents are still used for the run'),
+      row('Live reload', check('liveReload'), 'Re-run the preview whenever a file is saved. Pair with auto save for instant feedback'),
     ));
   }
 
@@ -571,6 +652,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     ws.on('active', () => { syncEditor(); drawTabs(); updateToolbar(); }),
     ws.on('dirty', debounce(() => { drawTabs(); }, 50)),
     ws.on('select', updateToolbar),
+    ws.on('saved', () => { if (!building && !mdPath) liveReload(); }),
+    ws.on('dirty', (path: string) => { if (path === mdPath) renderMarkdownSoon(); }),
     ws.on('tree', () => { drawWelcome(); }),
   ];
 

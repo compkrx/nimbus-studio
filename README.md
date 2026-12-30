@@ -11,14 +11,18 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Editor** | Monaco (the engine behind VS Code): IntelliSense, go to definition, rename symbol, formatting, sticky scroll, bracket colors, minimap |
 | **Languages** | Full language services for TypeScript, JavaScript, HTML, CSS/SCSS/Less and JSON, plus syntax highlighting for 80+ more |
 | **Run (F5)** | Builds the project and runs it in a live preview. TypeScript is compiled on the fly, and ES modules and extensionless imports resolve, because a Service Worker serves the project like a real web server |
+| **Live reload** | The running preview rebuilds whenever you save. Turn on auto save for instant feedback |
+| **Share links** | Copy a link that contains the whole project, compressed into the URL hash. Nothing is uploaded, and recipients get their own copy. Code from a link asks for permission before it first runs |
+| **Markdown preview** | Live, sandboxed rendering of `.md` files (`Ctrl+Alt+V`) |
 | **Console** | Captures `console.*`, uncaught errors and rejected promises from the running app. Includes a REPL that evaluates code inside the app |
-| **Error List** | Live diagnostics from every open model, filterable by severity or file. Click a row to jump to the error |
-| **Projects** | Five templates (Web App, TypeScript Web App, Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent |
+| **Error List** | Live diagnostics across files (renaming an export updates errors in the files that import it), filterable by severity or file. Click a row to jump to the error |
+| **Projects** | Six templates (Web App, TypeScript Web App, React App (TSX), Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent |
 | **Local folders** | Open a folder from disk and edit it in place (File System Access API, Chromium browsers) |
 | **Import / export** | Import a `.zip` (GitHub downloads work) or download any project as a `.zip` |
 | **Solution Explorer** | Create, rename, delete, drag to move, drop files in from your OS, filter, keyboard navigation |
 | **Productivity** | Command palette (`Ctrl+Shift+P`), Go to File (`Ctrl+P`), Go to Line (`Ctrl+G`), Find in Files (`Ctrl+Shift+F`), tab drag-reorder, resizable and persisted layout |
 | **Preview** | Responsive device sizes (full, tablet, phone), open in a new tab, reload |
+| **Fast start** | The start window loads ~40 KB gzipped; the editor (~1 MB) is fetched in the background. Installable as an app |
 | **Settings** | Dark and light themes, font size, tab size, word wrap, minimap, auto save, format on save |
 
 ## Getting started
@@ -59,7 +63,9 @@ src/
   monaco.ts        Monaco workers, TS compiler options, themes, transpile()
   workspace.ts     project state: models, tabs, dirty tracking, save/rename/delete (browser + disk)
   fs.ts            IndexedDB persistence, path helpers, File System Access helpers
-  runner.ts        build pipeline: compile TS, write to Cache API, inject console bridge
+  runner.ts        build pipeline: compile TS, serve via Cache API + Service Worker (or blob URLs), inject console bridge
+  share.ts         project ⇄ compressed URL hash
+  workbench.ts     lazily loaded entry for the editor (Monaco + shell)
   projects.ts      templates, open folder, zip import/export
   commands.ts      command registry + global keybindings
   ui/              start window, shell, explorer, panels, palette, dialogs

@@ -27,6 +27,9 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Import / export** | Import a `.zip` or download any project as a `.zip` |
 | **Solution Explorer** | Create, rename, delete, drag to move, drop files in from your OS, filter, keyboard navigation |
 | **Productivity** | Command palette (`Ctrl+Shift+P`), Go to File (`Ctrl+P`), Go to Line (`Ctrl+G`), Find in Files (`Ctrl+Shift+F`), tab drag-reorder, resizable and persisted layout |
+| **Split editor** | `Ctrl+\` or a tab's **Open to the Side** shows a second live view of any file; edits sync instantly |
+| **Zen mode** | `Shift+Alt+Z`: full-screen editor with no chrome |
+| **Mobile** | On phones the Solution Explorer becomes a drawer, the preview goes full screen, and a menu button opens every command |
 | **Preview** | Responsive device sizes (full, tablet, phone), open in a new tab, reload |
 | **Fast start** | The start window loads ~40 KB gzipped; the editor (~1 MB) is fetched in the background. Installable as an app |
 | **Settings** | Dark and light themes, font size, tab size, word wrap, minimap, auto save, format on save |

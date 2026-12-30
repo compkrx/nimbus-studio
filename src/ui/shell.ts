@@ -24,7 +24,9 @@ const DEFAULT_LAYOUT: Layout = { right: true, props: true, panel: true, preview:
 
 export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => void; onOpen: OpenFn }) {
   clear(root);
+  const mobileQuery = matchMedia('(max-width: 800px)');
   let layout: Layout = { ...DEFAULT_LAYOUT, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'), preview: false };
+  if (mobileQuery.matches) layout = { ...layout, right: false, props: false, panel: false };
   const saveLayout = debounce(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)), 200);
 
   // ---------- editor ----------
@@ -223,6 +225,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
           { separator: true },
           { label: 'Copy Path', icon: 'copy', run: () => navigator.clipboard.writeText(path) },
           { label: 'Reveal in Solution Explorer', icon: 'list-tree', run: () => reveal(path) },
+          { label: 'Open to the Side', icon: 'split-horizontal', run: () => openSplit(path) },
           { label: 'Rename…', icon: 'edit', run: () => rename(path) },
           { separator: true },
           { label: 'Compare with Saved', icon: 'diff', disabled: !ws.isDirty(path), run: () => { ws.openFile(path); compareWithSaved(); } },
@@ -431,7 +434,42 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const rightSplit = splitter('x', 'rightW', 200);
   const propsSplit = splitter('y', 'propsH', 90);
 
-  const editorArea = h('div', { class: 'editor-area' }, editorGroup, previewSplit, previewPane);
+  // ---------- split editor: a second view on the same models, so edits stay in sync ----------
+  const splitHost = h('div', { class: 'editor-host' });
+  const splitTitle = h('span', { class: 'split-title' });
+  const splitGroup = h('div', { class: 'editor-group split-group', hidden: true },
+    h('div', { class: 'diff-head' }, icon('split-horizontal'), splitTitle,
+      h('div', { class: 'pane-actions' },
+        h('button', { class: 'icon-btn', title: 'Swap with main editor', onclick: () => swapSplit() }, icon('arrow-swap')),
+        h('button', { class: 'icon-btn', title: 'Close split', onclick: () => closeSplit() }, icon('close')))),
+    splitHost);
+  const splitDivider = h('div', { class: 'splitter x static', hidden: true });
+  let splitEditor: monaco.editor.IStandaloneCodeEditor | null = null;
+  let splitPath: string | null = null;
+  function openSplit(path = ws.active) {
+    if (!path || !ws.model(path)) { toast('Open a text file to split the editor.'); return; }
+    splitEditor ??= monaco.editor.create(splitHost, { ...editor.getRawOptions(), model: null, automaticLayout: true } as monaco.editor.IStandaloneEditorConstructionOptions);
+    splitPath = path;
+    splitEditor.setModel(ws.model(path)!);
+    splitTitle.replaceChildren(icon(...(fileIcon(path) as [string, string])), ' ', basename(path), h('span', { class: 'muted' }, `  ${path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''}`));
+    splitGroup.hidden = splitDivider.hidden = false;
+    splitEditor.focus();
+  }
+  function closeSplit() {
+    splitEditor?.setModel(null);
+    splitPath = null;
+    splitGroup.hidden = splitDivider.hidden = true;
+    editor.focus();
+  }
+  function swapSplit() {
+    const a = ws.active, b = splitPath;
+    if (!a || !b) return;
+    ws.openFile(b);
+    openSplit(a);
+  }
+  ws.on('tree', () => { if (splitPath && !ws.model(splitPath)) closeSplit(); });
+
+  const editorArea = h('div', { class: 'editor-area' }, editorGroup, splitDivider, splitGroup, previewSplit, previewPane);
   const center = h('div', { class: 'center' }, editorArea, panelSplit, bottom.el);
   const right = h('div', { class: 'right' }, explorerPane, propsSplit, propsPane);
   const workbench = h('main', { class: 'workbench' }, center, rightSplit, right);
@@ -451,6 +489,21 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     previewPane.hidden = previewSplit.hidden = !layout.preview;
     toolbarToggles();
   }
+  let zen = false;
+  function toggleZen(force?: boolean) {
+    zen = force ?? !zen;
+    root.querySelector('.shell')?.classList.toggle('zen', zen);
+    if (zen) { document.documentElement.requestFullscreen?.().catch(() => {}); toast('Zen mode. Press Esc twice or Shift+Alt+Z to exit.'); }
+    else if (document.fullscreenElement) void document.exitFullscreen();
+  }
+  let lastEsc = 0;
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !zen) return;
+    if (Date.now() - lastEsc < 500) toggleZen(false);
+    lastEsc = Date.now();
+  });
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && zen) toggleZen(false); });
+
   function setLayout(patch: Partial<Layout>) {
     layout = { ...layout, ...patch };
     applyLayout();
@@ -546,6 +599,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'view.terminal', category: 'View', title: 'Terminal', icon: 'terminal-bash', key: 'Ctrl+`', run: () => show('terminal') },
     { id: 'view.togglePanel', category: 'View', title: 'Toggle Bottom Panel', icon: 'layout-panel', key: 'Ctrl+J', run: () => setLayout({ panel: !layout.panel }) },
     { id: 'view.preview', category: 'View', title: 'Toggle Preview', icon: 'open-preview', key: 'Ctrl+Shift+V', run: () => (layout.preview || currentUrl ? setLayout({ preview: !layout.preview }) : runApp()) },
+    { id: 'view.split', category: 'View', title: 'Split Editor Right', icon: 'split-horizontal', key: 'Ctrl+\\', enabled: hasFile, run: () => (splitPath ? closeSplit() : openSplit()) },
+    { id: 'view.zen', category: 'View', title: 'Zen Mode', icon: 'screen-full', key: 'Shift+Alt+Z', run: () => toggleZen() },
     { id: 'view.wordWrap', category: 'View', title: 'Toggle Word Wrap', icon: 'word-wrap', key: 'Alt+Z', run: () => updateSettings({ wordWrap: !settings.wordWrap }) },
     { id: 'view.minimap', category: 'View', title: 'Toggle Minimap', icon: 'map', run: () => updateSettings({ minimap: !settings.minimap }) },
     { id: 'view.zoomIn', category: 'View', title: 'Zoom In', icon: 'zoom-in', key: 'Ctrl+=', run: () => updateSettings({ fontSize: Math.min(32, settings.fontSize + 1) }) },
@@ -626,7 +681,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const MENUS: [string, (string | '-')[]][] = [
     ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.cloneGitHub', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
     ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
-    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
+    ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.terminal', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.split', 'view.zen', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
     ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],
     ['Debug', ['build.run', 'build.runExternal', 'build.stop', '-', 'build.clearConsole']],
     ['Tools', ['view.palette', 'tools.settings']],
@@ -693,7 +748,9 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const search = h('button', { class: 'title-search', onclick: () => openPalette('') }, icon('search'), h('span', {}, ws.project?.name ?? 'Search'), h('kbd', {}, commands.isMac ? '⌘P' : 'Ctrl+P'));
   const titlebar = h('header', { class: 'titlebar' },
     h('div', { class: 'title-logo', title: 'Nimbus Studio', onclick: () => commands.run('file.closeProject') }, logo()),
-    menubar, search, h('span', { class: 'spacer' }),
+    h('button', { class: 'icon-btn mobile-only', title: 'All commands', onclick: () => openPalette('>') }, icon('menu')),
+    menubar,
+    h('button', { class: 'icon-btn mobile-only', title: 'Files', onclick: () => setLayout({ right: !layout.right, props: false }) }, icon('files')), search, h('span', { class: 'spacer' }),
     h('span', { class: 'title-project' }, icon(ws.project?.source === 'disk' ? 'root-folder' : 'project'), ws.project?.name ?? ''));
 
   root.append(h('div', { class: 'shell' }, titlebar, toolbar, workbench, status));
@@ -778,7 +835,9 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   function applySettings() {
     document.documentElement.dataset.theme = settings.theme;
     monaco.editor.setTheme(settings.theme === 'light' ? 'nimbus-light' : 'nimbus-dark');
-    editor.updateOptions({ fontSize: settings.fontSize, minimap: { enabled: settings.minimap }, wordWrap: settings.wordWrap ? 'on' : 'off' });
+    const opts = { fontSize: settings.fontSize, minimap: { enabled: settings.minimap }, wordWrap: settings.wordWrap ? 'on' : 'off' } as const;
+    editor.updateOptions(opts);
+    splitEditor?.updateOptions(opts);
     for (const m of ws.models.values()) m.updateOptions({ tabSize: settings.tabSize });
     drawStatus();
   }
@@ -787,7 +846,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   const offs = [
     ws.on('tabs', () => { drawTabs(); updateToolbar(); }),
-    ws.on('active', () => { syncEditor(); drawTabs(); updateToolbar(); }),
+    ws.on('active', () => { syncEditor(); drawTabs(); updateToolbar(); if (mobileQuery.matches && layout.right) setLayout({ right: false }); }),
     ws.on('dirty', debounce(() => { drawTabs(); }, 50)),
     ws.on('select', updateToolbar),
     ws.on('saved', () => { if (!building && !mdPath) liveReload(); }),
@@ -809,6 +868,7 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       markerSub.dispose();
       ws.resetListeners();
       offSettings();
+      splitEditor?.dispose();
       diffEditor?.dispose();
       diffOriginal?.dispose();
       editor.dispose();

@@ -135,7 +135,7 @@ export function createScm(hooks: ScmHooks) {
       const m = ws.model(path);
       if (m) { if (m.getValue() !== text) { m.setValue(text); await ws.save(path); } }
       else if (!(path in (ws.project?.files ?? {}))) await ws.createFile(path, text, false);
-      else if (ws.project!.files[path] !== text) { ws.project!.files[path] = text; }
+      else if (ws.project!.files[path] !== text) { await ws.delete(path); await ws.createFile(path, text, false); } // model-less (images): rewrite through the workspace so it's persisted
     }
     toast(`Checked out ${c.id.slice(0, 7)}.`, 'ok');
     await refresh();

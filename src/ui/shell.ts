@@ -428,13 +428,9 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     openDiff: (path, original, label, actions) => openDiff(path, original, label, actions),
     onCount: (n) => { scmBadge.textContent = String(n); scmBadge.hidden = !n; scmStatus.replaceChildren(icon('source-control'), n ? ` ${n}` : ''); scmStatus.title = n ? `${n} uncommitted change(s)` : 'Source Control: no changes'; },
   });
-  let rightView: 'explorer' | 'scm' = 'explorer';
-  const currentRightView = () => rightView;
-  void currentRightView;
   const explorerTab = h('button', { class: 'pane-tab active', onclick: () => setRightView('explorer') }, icon('list-tree'), 'Solution Explorer');
   const scmTab = h('button', { class: 'pane-tab', onclick: () => setRightView('scm') }, icon('source-control'), 'Source Control', scmBadge);
   function setRightView(v: 'explorer' | 'scm') {
-    rightView = v;
     explorerTab.classList.toggle('active', v === 'explorer');
     scmTab.classList.toggle('active', v === 'scm');
     explorer.el.hidden = v !== 'explorer';

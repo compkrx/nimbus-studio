@@ -219,7 +219,7 @@ export function uploadFiles(dir = ws.rootFolderOf(ws.selected)) {
     let added = 0, skipped = 0;
     for (const f of files) {
       const content = await readFileContent(f);
-      let path = join(dir, f.name);
+      const path = join(dir, f.name);
       if (content == null) { skipped++; continue; }
       if (ws.exists(path)) {
         const ok = await confirm('Replace file?', `"${path}" already exists. Replace it?`, ['Replace', 'Skip']);
@@ -229,7 +229,6 @@ export function uploadFiles(dir = ws.rootFolderOf(ws.selected)) {
         await safely(() => ws.delete(path));
       }
       await safely(async () => { await ws.createFile(path, content, files.length === 1); added++; });
-      path = '';
     }
     toast(`Uploaded ${added} file(s)${skipped ? `, skipped ${skipped}` : ''}.`, added ? 'ok' : 'info');
   };

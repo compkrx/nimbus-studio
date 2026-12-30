@@ -562,7 +562,6 @@ body.resizing-x iframe, body.resizing-y iframe { pointer-events: none; }
 @media (max-width: 800px) {
   .start-body { grid-template-columns: 1fr; }
 }
-}
 
 /* loading */
 .loading { height: 100%; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--muted); }

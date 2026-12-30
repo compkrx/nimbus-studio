@@ -4,6 +4,7 @@ import {
   writeDiskFile, removeDiskEntry, makeDiskDir, ensurePermission,
 } from './fs';
 import { settings } from './settings';
+import { recordVersion, moveHistory } from './history';
 import { debounce } from './dom';
 
 type EventName = 'project' | 'tree' | 'tabs' | 'active' | 'dirty' | 'select' | 'status' | 'saved';
@@ -83,6 +84,8 @@ class Workspace {
   private createModel(path: string, content: string) {
     const model = monaco.editor.createModel(content, languageOf(path), this.uri(path));
     model.updateOptions({ tabSize: settings.tabSize, insertSpaces: true });
+    // Monaco picks the OS line ending for files without any; prefer LF like most web projects.
+    if (!content.includes('\r\n')) model.setEOL(monaco.editor.EndOfLineSequence.LF);
     this.models.set(path, model);
     this.savedVersion.set(path, model.getAlternativeVersionId());
     const autosave = debounce(() => this.isDirty(path) && void this.save(path), 800);
@@ -166,6 +169,12 @@ class Workspace {
     const m = this.models.get(path);
     if (!m || !this.project) return;
     const value = m.getValue();
+    const previous = this.project.files[path];
+    const id = this.project.id;
+    void (async () => {
+      if (previous !== undefined && previous !== value) await recordVersion(id, path, previous, this.project?.updatedAt);
+      await recordVersion(id, path, value);
+    })();
     this.project.files[path] = value;
     const version = m.getAlternativeVersionId();
     await this.disk((root) => writeDiskFile(root, path, value));
@@ -260,6 +269,7 @@ class Workspace {
       if (this.selected === from) this.selected = to;
     }
     this.addFolders(to, folder);
+    void moveHistory(p.id, from, to);
     this.persist();
     this.emit('tree');
     this.emit('tabs');

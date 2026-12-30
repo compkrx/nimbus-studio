@@ -4,6 +4,7 @@ import JsonWorker from 'monaco-editor/language/json/json.worker.js?worker';
 import CssWorker from 'monaco-editor/language/css/css.worker.js?worker';
 import HtmlWorker from 'monaco-editor/language/html/html.worker.js?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker.js?worker';
+import { emmetHTML, emmetCSS } from 'emmet-monaco-es';
 
 (self as any).MonacoEnvironment = {
   getWorker(_id: string, label: string) {
@@ -16,6 +17,9 @@ import TsWorker from 'monaco-editor/language/typescript/ts.worker.js?worker';
     }
   },
 };
+
+emmetHTML(monaco as any, ['html']);
+emmetCSS(monaco as any, ['css', 'scss', 'less']);
 
 const ts = monaco.typescript;
 const compilerOptions = {

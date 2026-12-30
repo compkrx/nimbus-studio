@@ -237,6 +237,195 @@ declare namespace JSX {
     },
   },
   {
+    id: 'vue',
+    name: 'Vue App',
+    description: 'Vue 3 with the Composition API, loaded from a CDN. Reactive UI with no build step.',
+    icon: 'symbol-structure',
+    tags: ['Vue', 'JavaScript'],
+    open: ['app.js', 'index.html'],
+    files: {
+      'index.html': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vue App</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    { "imports": { "vue": "https://esm.sh/vue@3/dist/vue.esm-browser.prod.js" } }
+  </script>
+</head>
+<body>
+  <div id="app" class="card">
+    <h1>{{ title }}</h1>
+    <input v-model="name" placeholder="Your name" />
+    <p v-if="name">Hello, <strong>{{ name }}</strong>! Your name has {{ name.length }} letters.</p>
+    <button @click="count++">Clicked {{ count }} {{ count === 1 ? 'time' : 'times' }}</button>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
+`,
+      'style.css': webCss + `
+input {
+  font: inherit;
+  padding: 0.5rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: rgb(0 0 0 / 0.2);
+  color: inherit;
+  display: block;
+  margin: 0 auto 1rem;
+}
+`,
+      'app.js': `import { createApp, ref } from 'vue';
+
+createApp({
+  setup() {
+    const title = ref('Vue App');
+    const name = ref('');
+    const count = ref(0);
+    return { title, name, count };
+  },
+}).mount('#app');
+
+console.log('Vue', 'mounted');
+`,
+    },
+  },
+  {
+    id: 'tailwind',
+    name: 'Tailwind Landing Page',
+    description: 'A responsive landing page styled with Tailwind CSS utility classes (Play CDN).',
+    icon: 'layout',
+    tags: ['HTML', 'Tailwind CSS'],
+    open: ['index.html'],
+    files: {
+      'index.html': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Launch</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased">
+  <header class="max-w-5xl mx-auto flex items-center justify-between p-6">
+    <span class="font-bold text-xl tracking-tight">◆ Launch</span>
+    <nav class="hidden sm:flex gap-6 text-slate-400">
+      <a href="#features" class="hover:text-white">Features</a>
+      <a href="#pricing" class="hover:text-white">Pricing</a>
+    </nav>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-6">
+    <section class="py-24 text-center">
+      <h1 class="text-5xl sm:text-6xl font-extrabold tracking-tight">
+        Ship your idea <span class="text-indigo-400">this weekend</span>
+      </h1>
+      <p class="mt-6 text-lg text-slate-400 max-w-2xl mx-auto">
+        Edit this page in Nimbus Studio. Every Tailwind class works instantly, with no build step.
+      </p>
+      <div class="mt-10 flex justify-center gap-4">
+        <a href="#" class="rounded-lg bg-indigo-500 px-6 py-3 font-semibold hover:bg-indigo-400">Get started</a>
+        <a href="#features" class="rounded-lg border border-slate-700 px-6 py-3 font-semibold hover:bg-slate-800">Learn more</a>
+      </div>
+    </section>
+
+    <section id="features" class="grid sm:grid-cols-3 gap-6 pb-24">
+      <div class="rounded-xl border border-slate-800 p-6 bg-slate-900/50">
+        <h3 class="font-semibold text-lg">Fast</h3>
+        <p class="mt-2 text-slate-400">Utility classes keep your styles next to your markup.</p>
+      </div>
+      <div class="rounded-xl border border-slate-800 p-6 bg-slate-900/50">
+        <h3 class="font-semibold text-lg">Responsive</h3>
+        <p class="mt-2 text-slate-400">Try the phone and tablet sizes in the preview toolbar.</p>
+      </div>
+      <div class="rounded-xl border border-slate-800 p-6 bg-slate-900/50">
+        <h3 class="font-semibold text-lg">Yours</h3>
+        <p class="mt-2 text-slate-400">Download as a .zip and host it anywhere.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
+`,
+    },
+  },
+  {
+    id: 'three',
+    name: 'Three.js 3D Scene',
+    description: 'A lit, animated 3D scene with orbit controls using Three.js from a CDN.',
+    icon: 'symbol-ruler',
+    tags: ['Three.js', '3D', 'WebGL'],
+    open: ['scene.js'],
+    files: {
+      'index.html': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Three.js Scene</title>
+  <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0b14; }</style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://esm.sh/three@0.170.0",
+        "three/addons/": "https://esm.sh/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <script type="module" src="scene.js"></script>
+</body>
+</html>
+`,
+      'scene.js': `import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(3, 2, 5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xb1a7ff, 0x202030, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.position.set(5, 5, 3);
+scene.add(sun);
+
+const knot = new THREE.Mesh(
+  new THREE.TorusKnotGeometry(1, 0.32, 200, 32),
+  new THREE.MeshStandardMaterial({ color: 0x7c6cff, metalness: 0.4, roughness: 0.25 }),
+);
+scene.add(knot);
+
+const grid = new THREE.GridHelper(20, 40, 0x444466, 0x222233);
+grid.position.y = -1.6;
+scene.add(grid);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop((t) => {
+  knot.rotation.x = t / 2000;
+  knot.rotation.y = t / 1500;
+  controls.update();
+  renderer.render(scene, camera);
+});
+console.log('Drag to orbit, scroll to zoom.');
+`,
+    },
+  },
+  {
     id: 'console',
     name: 'Console App (TypeScript)',
     description: 'No UI, just code. Output goes to the Console panel, like a terminal program.',

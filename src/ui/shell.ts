@@ -5,6 +5,9 @@ import * as commands from '../commands';
 import { settings, updateSettings, onSettings } from '../settings';
 import { fileIcon, basename, extname, saveProject } from '../fs';
 import { marked } from 'marked';
+import { listVersions } from '../history';
+import { timeAgo } from '../dom';
+import { languageOf } from '../fs';
 import { build } from '../runner';
 import { downloadZip, pickFolder, pickZip } from '../projects';
 import { createShareLink, MAX_LINK } from '../share';
@@ -28,7 +31,12 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
   const welcome = h('div', { class: 'editor-welcome' });
   const tabStrip = h('div', { class: 'tabs', role: 'tablist' });
   const breadcrumbs = h('div', { class: 'breadcrumbs' });
-  const editorGroup = h('div', { class: 'editor-group' }, tabStrip, breadcrumbs, editorHost, welcome);
+  const diffHost = h('div', { class: 'diff-host' });
+  const diffTitle = h('span', { class: 'diff-title' });
+  const diffActions = h('div', { class: 'pane-actions' });
+  const diffView = h('div', { class: 'diff-view', hidden: true },
+    h('div', { class: 'diff-head' }, icon('diff'), diffTitle, diffActions), diffHost);
+  const editorGroup = h('div', { class: 'editor-group' }, tabStrip, breadcrumbs, editorHost, welcome, diffView);
   const editor = monaco.editor.create(editorHost, {
     model: null,
     theme: settings.theme === 'light' ? 'nimbus-light' : 'nimbus-dark',
@@ -97,6 +105,75 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       h('div', { class: 'welcome-rows' }, row('view.quickOpen'), row('view.palette'), row('file.newFile'), row('build.run'), row('edit.findInFiles'))));
   }
 
+  // ---------- diff view ----------
+  let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
+  let diffOriginal: monaco.editor.ITextModel | null = null;
+  let diffSideBySide = true;
+  function closeDiff() {
+    diffEditor?.setModel(null);
+    diffOriginal?.dispose();
+    diffOriginal = null;
+    diffView.hidden = true;
+    editor.focus();
+  }
+  /** Show `original` (read-only text) against the live model of `path` (editable). */
+  function openDiff(path: string, original: string, label: string, actions: { label: string; icon: string; run: () => void }[] = []) {
+    const model = ws.model(path);
+    if (!model) return;
+    ws.openFile(path);
+    diffEditor ??= monaco.editor.createDiffEditor(diffHost, {
+      automaticLayout: true, renderSideBySide: true, originalEditable: false, fontSize: settings.fontSize,
+      minimap: { enabled: false }, scrollBeyondLastLine: false, useInlineViewWhenSpaceIsLimited: true,
+    });
+    diffOriginal?.dispose();
+    diffOriginal = monaco.editor.createModel(original, languageOf(path));
+    diffEditor.setModel({ original: diffOriginal, modified: model });
+    diffTitle.replaceChildren(h('b', {}, basename(path)), h('span', { class: 'muted' }, `  ${label}  ↔  Current`));
+    diffActions.replaceChildren(
+      h('button', { class: 'icon-btn', title: 'Previous change', onclick: () => diffEditor?.goToDiff('previous') }, icon('arrow-up')),
+      h('button', { class: 'icon-btn', title: 'Next change', onclick: () => diffEditor?.goToDiff('next') }, icon('arrow-down')),
+      h('button', { class: 'icon-btn', title: 'Toggle inline / side-by-side', onclick: () => { diffSideBySide = !diffSideBySide; diffEditor?.updateOptions({ renderSideBySide: diffSideBySide }); } }, icon('split-horizontal')),
+      ...actions.map((a) => h('button', { class: 'btn small-btn', onclick: a.run }, icon(a.icon), a.label)),
+      h('button', { class: 'icon-btn', title: 'Close diff (Esc)', onclick: closeDiff }, icon('close')));
+    diffView.hidden = false;
+  }
+  diffView.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeDiff(); } });
+  ws.on('active', () => { if (!diffView.hidden && diffEditor?.getModel()?.modified !== ws.model(ws.active ?? '')) closeDiff(); });
+
+  function replaceContent(path: string, text: string) {
+    const m = ws.model(path);
+    if (!m) return;
+    m.pushEditOperations([], [{ range: m.getFullModelRange(), text }], () => null); // keeps undo
+  }
+
+  function compareWithSaved() {
+    const path = ws.active;
+    if (!path || !ws.project) return;
+    if (!ws.isDirty(path)) { toast('No unsaved changes in this file.'); return; }
+    openDiff(path, ws.project.files[path] ?? '', 'Saved', [{ label: 'Revert', icon: 'discard', run: () => { ws.revert(path); closeDiff(); } }]);
+  }
+
+  async function showHistory(path = ws.active) {
+    if (!path || !ws.project) { toast('Open a file to see its history.'); return; }
+    const versions = await listVersions(ws.project.id, path);
+    const current = ws.model(path)?.getValue() ?? '';
+    const list = h('div', { class: 'history-list' });
+    if (!versions.length) list.append(h('div', { class: 'muted' }, 'No history yet. A snapshot is kept every time you save this file.'));
+    versions.forEach((v, i) => {
+      const lines = v.content.split('\n').length;
+      const delta = v.content.length - current.length;
+      const same = v.content === current;
+      list.append(h('div', { class: 'history-row' },
+        icon(i === 0 ? 'circle-filled' : 'circle-outline', 'c-accent'),
+        h('div', { class: 'history-text' },
+          h('div', {}, new Date(v.ts).toLocaleString(), same ? h('span', { class: 'tag' }, 'matches current') : null),
+          h('div', { class: 'muted small' }, `${timeAgo(v.ts)} · ${lines} lines · ${delta === 0 ? 'same size' : (delta > 0 ? '+' : '') + delta + ' chars vs current'}`)),
+        h('button', { class: 'btn', disabled: same, onclick: () => { dispose(); openDiff(path, v.content, new Date(v.ts).toLocaleString(), [{ label: 'Restore', icon: 'history', run: () => { replaceContent(path, v.content); closeDiff(); ws.status('Restored version (Ctrl+Z to undo)', 'ok'); } }]); } }, 'Compare'),
+        h('button', { class: 'btn', disabled: same, onclick: () => { replaceContent(path, v.content); dispose(); ws.status('Restored version (Ctrl+Z to undo)', 'ok'); } }, 'Restore')));
+    });
+    const dispose = showPanel(`Local History: ${basename(path)}`, list, true);
+  }
+
   // ---------- tabs ----------
   let dragTab: string | null = null;
   function drawTabs() {
@@ -122,6 +199,9 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
           { label: 'Copy Path', icon: 'copy', run: () => navigator.clipboard.writeText(path) },
           { label: 'Reveal in Solution Explorer', icon: 'list-tree', run: () => reveal(path) },
           { label: 'Rename…', icon: 'edit', run: () => rename(path) },
+          { separator: true },
+          { label: 'Compare with Saved', icon: 'diff', disabled: !ws.isDirty(path), run: () => { ws.openFile(path); compareWithSaved(); } },
+          { label: 'Local History…', icon: 'history', run: () => showHistory(path) },
         ]);
       });
       tab.addEventListener('dragstart', (e) => { dragTab = path; e.dataTransfer!.effectAllowed = 'move'; });
@@ -377,6 +457,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'file.saveAll', category: 'File', title: 'Save All', icon: 'save-all', key: 'Ctrl+Shift+S', run: async () => { await ws.saveAll(); ws.status('All files saved', 'ok'); } },
     { id: 'file.revert', category: 'File', title: 'Revert File', icon: 'discard', enabled: hasFile, run: () => ws.active && ws.revert(ws.active) },
     { id: 'file.share', category: 'File', title: 'Copy Share Link', icon: 'link', run: shareProject },
+    { id: 'file.history', category: 'File', title: 'Local History…', icon: 'history', enabled: hasFile, run: () => showHistory() },
+    { id: 'file.compare', category: 'File', title: 'Compare with Saved', icon: 'diff', enabled: hasFile, run: compareWithSaved },
     { id: 'file.download', category: 'File', title: 'Download as .zip', icon: 'cloud-download', run: () => ws.project && downloadZip(ws.project) },
     { id: 'file.rename', category: 'File', title: 'Rename…', icon: 'edit', enabled: () => !!target(), run: () => target() && rename(target()!) },
     { id: 'file.delete', category: 'File', title: 'Delete', icon: 'trash', enabled: () => !!target(), run: () => target() && remove(target()!) },
@@ -393,6 +475,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
     { id: 'edit.replace', category: 'Edit', title: 'Replace', icon: 'replace', label: 'Ctrl+H', enabled: hasFile, run: editorAction('editor.action.startFindReplaceAction') },
     { id: 'edit.findInFiles', category: 'Edit', title: 'Find in Files…', icon: 'search', key: 'Ctrl+Shift+F', enabled: hasProject, run: findInFiles },
     { id: 'edit.goToLine', category: 'Edit', title: 'Go to Line…', key: 'Ctrl+G', enabled: hasFile, run: () => openPalette(':', (n) => { editor.setPosition({ lineNumber: n, column: 1 }); editor.revealLineInCenter(n); editor.focus(); }) },
+    { id: 'edit.symbol', category: 'Edit', title: 'Go to Symbol in File…', icon: 'symbol-class', label: 'Ctrl+Shift+O', enabled: hasFile, run: editorAction('editor.action.quickOutline') },
+    { id: 'edit.emmet', category: 'Edit', title: 'Emmet: Expand Abbreviation', label: 'Tab', enabled: hasFile, run: editorAction('editor.action.triggerSuggest') },
     { id: 'edit.format', category: 'Edit', title: 'Format Document', icon: 'json', label: 'Shift+Alt+F', enabled: hasFile, run: editorAction('editor.action.formatDocument') },
     { id: 'edit.comment', category: 'Edit', title: 'Toggle Line Comment', label: 'Ctrl+/', enabled: hasFile, run: editorAction('editor.action.commentLine') },
     { id: 'edit.rename', category: 'Edit', title: 'Rename Symbol', label: 'F2', enabled: hasFile, run: editorAction('editor.action.rename') },
@@ -486,8 +570,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
 
   // ---------- menus ----------
   const MENUS: [string, (string | '-')[]][] = [
-    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
-    ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
+    ['File', ['file.newFile', 'file.newFolder', 'file.newProject', '-', 'file.openFolder', 'file.importZip', 'file.reload', '-', 'file.save', 'file.saveAll', 'file.revert', 'file.compare', 'file.history', '-', 'file.share', 'file.download', '-', 'file.closeTab', 'file.closeAll', 'file.closeProject']],
+    ['Edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-', 'edit.find', 'edit.replace', 'edit.findInFiles', '-', 'edit.goToLine', 'edit.symbol', 'edit.definition', 'edit.rename', '-', 'edit.format', 'edit.comment']],
     ['View', ['view.palette', 'view.quickOpen', '-', 'view.explorer', 'view.properties', 'view.errors', 'view.output', 'view.console', 'view.preview', 'view.markdown', 'view.togglePanel', '-', 'view.wordWrap', 'view.minimap', 'view.theme', '-', 'view.zoomIn', 'view.zoomOut', 'view.zoomReset']],
     ['Project', ['file.newFile', 'file.newFolder', '-', 'file.rename', 'file.delete', '-', 'file.share', 'file.download']],
     ['Debug', ['build.run', 'build.runExternal', 'build.stop', '-', 'build.clearConsole']],
@@ -671,6 +755,8 @@ export function renderShell(root: HTMLElement, hooks: { onCloseProject: () => vo
       markerSub.dispose();
       ws.resetListeners();
       offSettings();
+      diffEditor?.dispose();
+      diffOriginal?.dispose();
       editor.dispose();
       clear(root);
     },

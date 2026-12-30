@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@vscode/codicons": "^0.0.46-24",
+    "emmet-monaco-es": "^5.7.0",
     "idb-keyval": "^6.3.0",
     "jszip": "^3.10.2",
     "marked": "^18.4.5",

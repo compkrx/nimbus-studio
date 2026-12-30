@@ -11,12 +11,14 @@ It uses a familiar desktop-IDE layout (start window, menu bar, toolbar, Solution
 | **Editor** | Monaco (the engine behind VS Code): IntelliSense, go to definition, rename symbol, formatting, sticky scroll, bracket colors, minimap |
 | **Languages** | Full language services for TypeScript, JavaScript, HTML, CSS/SCSS/Less and JSON, plus syntax highlighting for 80+ more |
 | **Run (F5)** | Builds the project and runs it in a live preview. TypeScript is compiled on the fly, and ES modules and extensionless imports resolve, because a Service Worker serves the project like a real web server |
+| **Local history** | Every save keeps a snapshot (40 per file). Compare any version in a side-by-side diff and restore it, with undo. **Compare with Saved** shows your unsaved changes |
+| **Emmet** | `ul>li.item*3` + Tab in HTML; CSS abbreviations too |
 | **Live reload** | The running preview rebuilds whenever you save. Turn on auto save for instant feedback |
 | **Share links** | Copy a link that contains the whole project, compressed into the URL hash. Nothing is uploaded, and recipients get their own copy. Code from a link asks for permission before it first runs |
 | **Markdown preview** | Live, sandboxed rendering of `.md` files (`Ctrl+Alt+V`) |
 | **Console** | Captures `console.*`, uncaught errors and rejected promises from the running app. Includes a REPL that evaluates code inside the app |
 | **Error List** | Live diagnostics across files (renaming an export updates errors in the files that import it), filterable by severity or file. Click a row to jump to the error |
-| **Projects** | Six templates (Web App, TypeScript Web App, React App (TSX), Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent |
+| **Projects** | Nine templates (Web App, TypeScript Web App, React App (TSX), Vue App, Tailwind Landing Page, Three.js 3D Scene, Console App, Canvas Playground, Empty). Projects autosave to IndexedDB and appear under Recent |
 | **Local folders** | Open a folder from disk and edit it in place (File System Access API, Chromium browsers) |
 | **Import / export** | Import a `.zip` (GitHub downloads work) or download any project as a `.zip` |
 | **Solution Explorer** | Create, rename, delete, drag to move, drop files in from your OS, filter, keyboard navigation |

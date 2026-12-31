@@ -49,7 +49,7 @@ npm run dev      # http://localhost:5173
 npm run build    # static output in dist/
 ```
 
-**Live demo:** https://upwrapss.github.io/nimbus-studio/
+**Live demo:** https://upwraps.github.io/nimbus-studio/
 
 The build is fully static, so you can host `dist/` anywhere that serves over HTTPS (Service Workers need a secure context; `localhost` also works). If a browser blocks Service Workers, the preview falls back to blob URLs: imports, scripts and stylesheets still work, but `fetch()` of project files and links between pages don't. The included GitHub Actions workflow deploys to GitHub Pages on every push to `main`. To use it, enable Pages with "GitHub Actions" as the source.
 
